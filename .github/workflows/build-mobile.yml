@@ -59,40 +59,11 @@ jobs:
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png || true
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png || true
-
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/gameshub-release.p12
             echo "ANDROID_KEYSTORE_PATH=/tmp/gameshub-release.p12" >> "$GITHUB_ENV"
           fi
-
-          node -e '
-            const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const ver = (process.env.GITHUB_REF_NAME || "").replace(/^v/i, "") || pkg.version || "0.6.1";
-            const parts = ver.split(".").map(n => parseInt(n, 10) || 0);
-            const vCode = Math.max(1, (parts[0] * 10000) + (parts[1] * 100) + (parts[2] || 0));
-            const gradlePath = "android/app/build.gradle";
-            let g = fs.readFileSync(gradlePath, "utf8");
-            g = g.replace(/versionCode\s+\d+/, `versionCode ${vCode}`);
-            g = g.replace(/versionName\s+"[^"]+"/, `versionName "${ver}"`);
-            if (process.env.ANDROID_KEYSTORE_BASE64 && !g.includes("signingConfigs")) {
-              const signBlock = `
-    signingConfigs {
-        ghRelease {
-            storeFile file("/tmp/gameshub-release.p12")
-            storeType "PKCS12"
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-        }
-    }
-    buildTypes {`;
-              g = g.replace(/buildTypes\s*\{/, signBlock);
-              g = g.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, `$1\n            signingConfig signingConfigs.ghRelease`);
-            }
-            fs.writeFileSync(gradlePath, g, "utf8");
-            console.log(`Configured Android build: versionName=${ver} versionCode=${vCode} signed=${Boolean(process.env.ANDROID_KEYSTORE_BASE64)}`);
-          '
+          node scripts/configure-android.js
 
       - name: Build APK
         working-directory: mobile/android

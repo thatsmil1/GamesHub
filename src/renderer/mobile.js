@@ -3,7 +3,7 @@
   const P = window.GH_PLATFORMS;
   const TAB_ORDER = ['library', 'store', 'social', 'wishlist', 'cockpit', 'system'];
   const MOBILE_APP_VERSION = '0.6.1';
-  const GITHUB_RELEASES_API = 'https://api.github.com/repos/nicolomilonee/GamesHub/releases/latest';
+  const GITHUB_RELEASES_API = 'https://api.github.com/repos/thatsmil1/GamesHub/releases/latest';
 
   function cmpVer(a, b) {
     const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -29,7 +29,7 @@
         latestVersion,
         updateAvailable: cmpVer(latestVersion, MOBILE_APP_VERSION) > 0,
         releaseName: String(rel.name || `v${latestVersion}`),
-        releaseUrl: String(rel.html_url || 'https://github.com/nicolomilonee/GamesHub/releases'),
+        releaseUrl: String(rel.html_url || 'https://github.com/thatsmil1/GamesHub/releases'),
         publishedAt: rel.published_at || null,
         notes: String(rel.body || '').trim(),
         apkUrl: apk ? String(apk.browser_download_url || '') : '',

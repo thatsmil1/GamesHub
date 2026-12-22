@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const GITHUB_REPO = 'nicolomilonee/GamesHub';
+const GITHUB_REPO = 'thatsmil1/GamesHub';
 const LATEST_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const CHECK_TTL_MS = 30 * 60 * 1000;
 
