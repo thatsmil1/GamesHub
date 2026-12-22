@@ -63,7 +63,7 @@ jobs:
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/gameshub-release.p12
             echo "ANDROID_KEYSTORE_PATH=/tmp/gameshub-release.p12" >> "$GITHUB_ENV"
           fi
-          node scripts/configure-android.js
+          RELEASE_TAG="${{ inputs.release_tag }}" node scripts/configure-android.js
 
       - name: Build APK
         working-directory: mobile/android

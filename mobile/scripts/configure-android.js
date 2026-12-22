@@ -2,7 +2,12 @@ const fs = require('fs');
 const path = require('path');
 
 const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-const ver = (process.env.GITHUB_REF_NAME || '').replace(/^v/i, '').trim() || pkg.version || '0.6.1';
+const candidates = [process.env.RELEASE_TAG, process.env.GITHUB_REF_NAME, pkg.version];
+let ver = '0.6.1';
+for (const c of candidates) {
+  const cleaned = String(c || '').replace(/^v/i, '').trim();
+  if (/^\d+\.\d+\.\d+$/.test(cleaned)) { ver = cleaned; break; }
+}
 const parts = ver.split('.').map(n => parseInt(n, 10) || 0);
 const vCode = Math.max(1, (parts[0] * 10000) + (parts[1] * 100) + (parts[2] || 0));
 
