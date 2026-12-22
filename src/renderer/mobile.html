@@ -346,7 +346,7 @@
   <script src="./shared/price-chart.js"></script>
   <script src="./mobile.js"></script>
   <script>
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
+    if (!window.GH_NATIVE_COMPANION && !window.Capacitor && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
   </script>

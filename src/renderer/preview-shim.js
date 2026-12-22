@@ -63,9 +63,34 @@
       };
     } catch {}
   }
+  async function testServer(url) {
+    const clean = String(url || '').trim().replace(/\/+$/, '').replace(/\/mobile\.html$/i, '');
+    const t0 = Date.now();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+    try {
+      const res = await fetch(`${clean}/api/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'ping', args: [] }),
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status} (${res.statusText || 'errore'})` };
+      const data = await res.json().catch(() => null);
+      if (data && data.ok) return { ok: true, latencyMs: Date.now() - t0, url: clean };
+      return { ok: false, error: 'Risposta non valida dal server GamesHub' };
+    } catch (err) {
+      if (err && err.name === 'AbortError') return { ok: false, error: 'Timeout (6s): PC non raggiungibile o Tailscale/Wi-Fi spento' };
+      return { ok: false, error: String((err && err.message) || err || 'Errore di rete') };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   connectEvents();
   window.GH_RECONNECT_EVENTS = connectEvents;
   window.GH_GET_API_BASE = getApiBase;
+  window.GH_TEST_SERVER = testServer;
 
   const on = (ch, cb) => { if (listeners[ch]) listeners[ch].push(cb); };
 

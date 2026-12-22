@@ -857,41 +857,70 @@
     `;
   }
 
+  function normalizeServerUrl(raw) {
+    let s = String(raw || '').trim().replace(/\s+/g, '');
+    if (!s) return '';
+    s = s.replace(/\/mobile\.html$/i, '').replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(s)) {
+      if (/^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/i.test(s) || /^localhost(:\d+)?$/i.test(s)) {
+        s = 'http://' + s;
+      } else {
+        s = 'https://' + s;
+      }
+    }
+    return s;
+  }
+
   function renderSystem() {
     const c = st.companion || {};
     const httpsUrl = c.httpsTailscaleUrl || c.lanUrl || c.localUrl || 'http://127.0.0.1:8430/mobile.html';
     const isNative = Boolean(window.GH_NATIVE_COMPANION || window.Capacitor);
     const savedServer = (() => { try { return localStorage.getItem('gh_server_url') || ''; } catch { return ''; } })();
+    const needsSetup = isNative && !savedServer;
     return `
       <div class="space-y-4">
         ${isNative ? `
-          <div class="m-card p-4 space-y-3 text-sm border border-violet-400/55">
-            <div class="font-black uppercase"><span class="gh-slash">///</span>Server PC GamesHub</div>
-            <p class="text-xs font-mono m-sub leading-relaxed">Incolla l'indirizzo del tuo PC (es. <strong>https://tuo-pc.ts.net:8443</strong> in Tailscale oppure <strong>http://192.168.1.x:8430</strong> in Wi-Fi casa).</p>
-            <input id="mServerUrlInput" type="url" value="${esc(savedServer)}" placeholder="https://tuo-pc.ts.net:8443" class="w-full h-11 px-3 rounded-xl bg-black/60 border border-violet-400/40 text-xs font-mono text-white" />
-            <div class="flex gap-2">
-              <button data-act="m-save-server-url" class="flex-1 gh-btn-primary py-2.5 text-xs uppercase font-black">Salva &amp; Connetti</button>
-              ${savedServer ? `<button data-act="m-clear-server-url" class="px-3 py-2.5 rounded-xl border border-rose-400/50 bg-rose-950/50 text-rose-200 text-xs font-black">✕</button>` : ''}
+          <div class="m-card p-5 space-y-3.5 text-sm border border-violet-400/65 shadow-xl">
+            <div class="space-y-1">
+              <div class="text-xs font-mono uppercase text-violet-300 tracking-widest">${needsSetup ? 'Primo Avvio · Configurazione' : 'Connessione PC'}</div>
+              <div class="text-lg font-black uppercase text-white"><span class="gh-slash">///</span>Collega il tuo PC GamesHub</div>
             </div>
+            <p class="text-xs font-mono m-sub leading-relaxed">
+              Incolla l'indirizzo mostrato sul PC:
+              <br>• <strong class="text-emerald-300">Tailscale (ovunque):</strong> <code>https://nome-pc.ts.net:8443</code>
+              <br>• <strong class="text-sky-300">Wi-Fi casa:</strong> <code>http://192.168.1.x:8430</code>
+            </p>
+            <input id="mServerUrlInput" type="url" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(st.serverUrlDraft !== undefined ? st.serverUrlDraft : savedServer)}" placeholder="https://nome-pc.ts.net:8443" class="w-full h-12 px-3.5 rounded-xl bg-black/65 border border-violet-400/45 text-sm font-mono text-white" />
+            ${st.connError ? `<div class="rounded-xl p-3 bg-rose-950/65 border border-rose-400/50 text-xs font-mono text-rose-100 break-words">${esc(st.connError)}</div>` : ''}
+            ${st.connOkMsg ? `<div class="rounded-xl p-3 bg-emerald-950/65 border border-emerald-400/50 text-xs font-mono text-emerald-100">${esc(st.connOkMsg)}</div>` : ''}
+            <div class="flex gap-2">
+              <button data-act="m-save-server-url" ${st.connTesting ? 'disabled' : ''} class="flex-1 gh-btn-primary py-3 text-sm uppercase font-black">${st.connTesting ? 'Verifica...' : 'Collega PC'}</button>
+              ${savedServer ? `<button data-act="m-clear-server-url" class="px-3.5 py-3 rounded-xl border border-rose-400/50 bg-rose-950/50 text-rose-200 text-xs font-black">✕</button>` : ''}
+            </div>
+            <p class="text-[11px] font-mono text-white/50 leading-relaxed">
+              🔒 Privacy: l'indirizzo resta salvato solo sul tuo telefono. Tutti i dati e gli account rimangono privati sul tuo PC.
+            </p>
           </div>
         ` : ''}
-        <div class="m-card p-4 space-y-3 text-sm">
-          <div class="font-black uppercase"><span class="gh-slash">///</span>Collega Android / iPhone</div>
-          <div class="space-y-2.5 font-mono text-xs">
-            <div class="rounded-xl p-3 bg-black/55 border border-emerald-400/50 space-y-1.5">
-              <div class="flex items-center justify-between gap-2"><span class="text-emerald-300 font-bold">TAILSCALE HTTPS (PWA)</span><button data-act="m-copy-url" data-url="${esc(httpsUrl)}" class="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-400/50 text-emerald-100 font-bold">COPIA</button></div>
-              <div class="text-white break-all text-xs">${esc(httpsUrl)}</div>
+        ${needsSetup ? '' : `
+          <div class="m-card p-4 space-y-3 text-sm">
+            <div class="font-black uppercase"><span class="gh-slash">///</span>Collega Android / iPhone</div>
+            <div class="space-y-2.5 font-mono text-xs">
+              <div class="rounded-xl p-3 bg-black/55 border border-emerald-400/50 space-y-1.5">
+                <div class="flex items-center justify-between gap-2"><span class="text-emerald-300 font-bold">TAILSCALE HTTPS (PWA)</span><button data-act="m-copy-url" data-url="${esc(httpsUrl)}" class="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-400/50 text-emerald-100 font-bold">COPIA</button></div>
+                <div class="text-white break-all text-xs">${esc(httpsUrl)}</div>
+              </div>
+              ${c.lanUrl ? `<div class="rounded-xl p-3 bg-black/55 border border-violet-400/30"><div class="text-violet-200 font-bold">WI-FI CASA</div><div class="text-white break-all mt-1">${esc(c.lanUrl)}</div></div>` : ''}
             </div>
-            ${c.lanUrl ? `<div class="rounded-xl p-3 bg-black/55 border border-violet-400/30"><div class="text-violet-200 font-bold">WI-FI CASA</div><div class="text-white break-all mt-1">${esc(c.lanUrl)}</div></div>` : ''}
+            <p class="text-xs font-mono m-sub leading-relaxed">Apri il link HTTPS su Chrome (Android) o Safari (iOS) e premi <strong>Installa app</strong>. Grazie alla cache offline vedi Libreria, Wishlist e Offerte anche col PC in Standby S3.</p>
           </div>
-          <p class="text-xs font-mono m-sub leading-relaxed">Apri il link HTTPS su Chrome (Android) o Safari (iOS) e premi <strong>Installa app</strong>. Grazie alla cache offline vedi Libreria, Wishlist e Offerte anche col PC in Standby S3.</p>
-        </div>
-        <div class="m-card p-4 space-y-3 text-sm">
-          <div class="font-black uppercase"><span class="gh-slash">///</span>Piattaforme Rilevate</div>
-          <div class="grid grid-cols-3 gap-2.5 font-mono text-xs">
-            ${st.platformSummary.map(p => `<div class="rounded-xl p-3 bg-violet-950/35 border border-violet-400/25 text-center"><div class="text-base font-black text-white">${p.count}</div><div class="m-sub truncate mt-0.5">${esc(p.platform)}</div></div>`).join('')}
+          <div class="m-card p-4 space-y-3 text-sm">
+            <div class="font-black uppercase"><span class="gh-slash">///</span>Piattaforme Rilevate</div>
+            <div class="grid grid-cols-3 gap-2.5 font-mono text-xs">
+              ${st.platformSummary.map(p => `<div class="rounded-xl p-3 bg-violet-950/35 border border-violet-400/25 text-center"><div class="text-base font-black text-white">${p.count}</div><div class="m-sub truncate mt-0.5">${esc(p.platform)}</div></div>`).join('')}
+            </div>
           </div>
-        </div>
+        `}
       </div>
     `;
   }
@@ -900,7 +929,9 @@
     updateHeader();
     st.itemMap.clear();
     if (!rootEl) return;
-    const offlineBanner = st.offline
+    const isNative = Boolean(window.GH_NATIVE_COMPANION || window.Capacitor);
+    const savedBase = (typeof window.GH_GET_API_BASE === 'function') ? window.GH_GET_API_BASE() : '';
+    const offlineBanner = (st.offline && !(isNative && !savedBase))
       ? `<div class="rounded-xl mb-3 px-3.5 py-2.5 bg-amber-950/65 border border-amber-400/50 text-xs font-mono text-amber-100 flex items-center justify-between gap-2"><span><strong>Modalità Offline</strong> · PC spento o S3${st.offlineAt ? ' · ' + new Date(st.offlineAt).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : ''}</span><button data-act="m-retry-sync" class="px-3 py-1 rounded-lg bg-amber-500/25 border border-amber-300/50 font-bold">↻</button></div>`
       : '';
 
@@ -928,6 +959,7 @@
       if (s2) { s2.focus(); try { s2.setSelectionRange(pos, pos); } catch {} }
     });
     bind('mStoreSearch', 'input', e => { st.storeQuery = e.target.value; });
+    bind('mServerUrlInput', 'input', e => { st.serverUrlDraft = e.target.value; });
     bind('mStoreSearch', 'keydown', async e => {
       if (e.key === 'Enter') {
         if (st.storeQuery.trim().length >= 2) {
@@ -1247,14 +1279,38 @@
       toast(r?.ok ? `Avvio ${r.name} sul PC...` : (r?.error || 'Errore avvio'));
     } else if (act === 'm-save-server-url') {
       const inp = document.getElementById('mServerUrlInput');
-      const raw = String(inp ? inp.value : '').trim().replace(/\/+$/, '').replace(/\/mobile\.html$/i, '');
-      if (!/^https?:\/\//i.test(raw)) { toast('Inserisci un URL valido (http:// o https://)'); return; }
-      try { localStorage.setItem('gh_server_url', raw); } catch {}
+      const raw = normalizeServerUrl(inp ? inp.value : st.serverUrlDraft);
+      st.serverUrlDraft = raw;
+      if (!raw || !/^https?:\/\/[^/]+/i.test(raw)) {
+        st.connError = 'Indirizzo non valido. Usa es. https://nome-pc.ts.net:8443 oppure http://192.168.1.x:8430';
+        st.connOkMsg = '';
+        render();
+        return;
+      }
+      st.connTesting = true;
+      st.connError = '';
+      st.connOkMsg = '';
+      render();
+      const test = typeof window.GH_TEST_SERVER === 'function'
+        ? await window.GH_TEST_SERVER(raw)
+        : { ok: true, url: raw, latencyMs: 0 };
+      st.connTesting = false;
+      if (!test || !test.ok) {
+        st.connError = `Impossibile collegarsi a ${raw}: ${(test && test.error) || 'errore sconosciuto'}. Controlla che GamesHub sia aperto sul PC e che Tailscale (o Wi-Fi casa) sia attivo.`;
+        render();
+        return;
+      }
+      try { localStorage.setItem('gh_server_url', test.url || raw); } catch {}
+      st.connOkMsg = `✓ Connesso al PC (${test.latencyMs}ms)! Caricamento...`;
       if (typeof window.GH_RECONNECT_EVENTS === 'function') window.GH_RECONNECT_EVENTS();
-      toast('Server salvato! Connessione...');
+      st.tab = 'library';
+      render();
       boot();
     } else if (act === 'm-clear-server-url') {
       try { localStorage.removeItem('gh_server_url'); } catch {}
+      st.serverUrlDraft = '';
+      st.connError = '';
+      st.connOkMsg = '';
       toast('Indirizzo PC rimosso');
       render();
     } else if (act === 'm-retry-sync') {
@@ -1273,7 +1329,7 @@
     const savedBase = (typeof window.GH_GET_API_BASE === 'function') ? window.GH_GET_API_BASE() : '';
     if (isNative && !savedBase) {
       st.tab = 'system';
-      st.offline = true;
+      st.offline = false;
       render();
       return;
     }

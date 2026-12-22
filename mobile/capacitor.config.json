@@ -4,9 +4,11 @@
   "webDir": "www",
   "bundledWebRuntime": false,
   "backgroundColor": "#07040F",
+  "android": {
+    "allowMixedContent": true
+  },
   "server": {
     "androidScheme": "https",
-    "allowMixedContent": true,
     "cleartext": true
   },
   "plugins": {
