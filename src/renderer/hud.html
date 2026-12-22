@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GamesHub HUD</title>
+  <link rel="stylesheet" href="./tailwind.css" />
+  <style>
+    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; user-select: none; pointer-events: none; }
+    .hud-box {
+      background: rgba(8, 5, 16, 0.80);
+      border: 1px solid rgba(167, 139, 250, 0.38);
+      border-radius: 6px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(8px);
+      font-family: 'Saira', 'Segoe UI', sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body>
+  <div id="hudWrap" class="w-screen h-screen p-2 flex items-start justify-start">
+    <div id="hudCompact" class="hidden hud-box px-3 py-1.5 flex items-center gap-3 text-xs font-bold text-white whitespace-nowrap">
+      <span><span class="text-violet-300">FPS</span> <span id="hcFps" class="text-emerald-300">--</span></span>
+      <span class="text-white/25">|</span>
+      <span><span class="text-violet-300">GPU</span> <span id="hcGpu">--%</span> <span id="hcGpuT" class="text-white/75">--°</span></span>
+      <span class="text-white/25">|</span>
+      <span><span class="text-sky-300">CPU</span> <span id="hcCpu">--%</span> <span id="hcCpuT" class="text-white/75">--°</span></span>
+      <span class="text-white/25">|</span>
+      <span><span class="text-amber-300">W</span> <span id="hcWatt">--</span></span>
+    </div>
+
+    <div id="hudFull" class="hidden hud-box px-3.5 py-2.5 w-[210px] space-y-1.5 text-[11px] text-white">
+      <div class="flex items-center justify-between border-b border-violet-500/25 pb-1">
+        <span class="font-black uppercase tracking-wider text-violet-300 text-[10px]">GAMESHUB HUD</span>
+        <span class="font-black text-emerald-300 text-sm"><span id="hfFps">--</span> <span class="text-[9px] text-white/55">FPS</span></span>
+      </div>
+      <div class="flex justify-between"><span class="text-violet-300 font-bold">GPU</span><span><strong id="hfGpu">--%</strong> · <span id="hfGpuT">--°C</span></span></div>
+      <div class="flex justify-between text-[10px] text-white/70"><span>Hotspot / VRAM</span><span><span id="hfHot">--°</span> / <span id="hfVramT">--°</span></span></div>
+      <div class="flex justify-between text-[10px] text-white/70"><span>Clock / TBP</span><span><span id="hfClk">--</span> · <span id="hfWatt">--W</span></span></div>
+      <div class="flex justify-between border-t border-white/10 pt-1"><span class="text-sky-300 font-bold">CPU</span><span><strong id="hfCpu">--%</strong> · <span id="hfCpuT">--°C</span></span></div>
+      <div class="flex justify-between text-[10px] text-white/70"><span>Power / Clock</span><span><span id="hfCpuW">--W</span> · <span id="hfCpuClk">--</span></span></div>
+      <div class="flex justify-between border-t border-white/10 pt-1 text-[10px]"><span class="text-amber-300 font-bold">RAM / VRAM</span><span><span id="hfRam">--</span> / <span id="hfVram">--</span></span></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const api = window.gameshub;
+      let mode = 'off';
+      let position = 'top-left';
+      function setText(id, val) { const el = document.getElementById(id); if (el) el.textContent = val; }
+      function applyState(s) {
+        if (s && typeof s === 'object') {
+          if (s.mode) mode = s.mode;
+          if (s.position) position = s.position;
+        } else if (typeof s === 'string') {
+          mode = s;
+        }
+        const wrap = document.getElementById('hudWrap');
+        if (wrap) {
+          const isRight = position.includes('right');
+          const isBottom = position.includes('bottom');
+          wrap.classList.toggle('justify-end', isRight);
+          wrap.classList.toggle('justify-start', !isRight);
+          wrap.classList.toggle('items-end', isBottom);
+          wrap.classList.toggle('items-start', !isBottom);
+        }
+        document.getElementById('hudCompact').classList.toggle('hidden', mode !== 'compact');
+        document.getElementById('hudFull').classList.toggle('hidden', mode !== 'full');
+      }
+      function update(t) {
+        if (!t) return;
+        const g = t.gpu || {};
+        const c = t.cpu || {};
+        const fps = g.fps ? String(g.fps) : '--';
+        setText('hcFps', fps);
+        setText('hcGpu', `${g.usagePct ?? '--'}%`);
+        setText('hcGpuT', `${g.tempEdgeC ?? '--'}°`);
+        setText('hcCpu', `${c.loadPct ?? t.cpuUsage ?? 0}%`);
+        setText('hcCpuT', c.tempC !== null && c.tempC !== undefined ? `${Math.round(c.tempC)}°` : '--°');
+        setText('hcWatt', g.tbpW !== null && g.tbpW !== undefined ? `${g.tbpW}W` : '--W');
+
+        setText('hfFps', fps);
+        setText('hfGpu', `${g.usagePct ?? '--'}%`);
+        setText('hfGpuT', `${g.tempEdgeC ?? '--'}°C`);
+        setText('hfHot', `${g.tempHotspotC ?? '--'}°`);
+        setText('hfVramT', `${g.tempVramC ?? '--'}°`);
+        setText('hfClk', g.gpuClockMHz ? `${g.gpuClockMHz}M` : '--');
+        setText('hfWatt', g.tbpW !== null && g.tbpW !== undefined ? `${g.tbpW}W` : '--W');
+        setText('hfCpu', `${c.loadPct ?? t.cpuUsage ?? 0}%`);
+        setText('hfCpuT', c.tempC !== null && c.tempC !== undefined ? `${Math.round(c.tempC)}°C` : '--°C');
+        setText('hfCpuW', c.powerW ? `${Math.round(c.powerW)}W` : '--W');
+        setText('hfCpuClk', c.coreClockMHz ? `${c.coreClockMHz}M` : '--');
+        setText('hfRam', t.ramUsedGb ? `${t.ramUsedGb}G` : '--');
+        setText('hfVram', g.vramUsedMB ? `${(g.vramUsedMB / 1024).toFixed(1)}G` : '--');
+      }
+      if (api) {
+        api.onTelemetry(update);
+        api.cmd('hudGetState').then(s => { if (s) applyState(s); }).catch(() => {});
+        if (api.onHudMode) api.onHudMode(s => applyState(s));
+      }
+    })();
+  </script>
+</body>
+</html>

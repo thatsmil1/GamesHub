@@ -1,0 +1,15 @@
+node_modules/
+data/
+dist/
+*.log
+*.env
+*.bak
+*.pfx
+*.p12
+.DS_Store
+Thumbs.db
+bridge/bin/
+mobile/node_modules/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/www/

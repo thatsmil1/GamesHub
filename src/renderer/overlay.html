@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GamesHub Overlay</title>
+  <link rel="stylesheet" href="./tailwind.css" />
+</head>
+<body class="gh-overlay-body">
+  <div class="h-screen w-screen flex">
+    <div id="ovRoot" class="h-full w-[500px] max-w-[95vw] shrink-0 flex flex-col gh-panel-strong" style="--gh-accent:#A78BFA; --gh-accent-2:#6366F1; --gh-glow:rgba(124,58,237,0.32);">
+      <!-- Header -->
+      <div class="px-4 py-3 border-b border-violet-500/20 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[11px] font-mono text-violet-300/60 tracking-widest">CMD // OVERLAY</div>
+          <div class="text-base font-black uppercase tracking-wide"><span class="gh-slash">///</span>Command Center</div>
+        </div>
+        <button id="ovCloseBtn" class="gh-btn-tactical px-3 py-1.5 text-xs font-bold uppercase cursor-pointer">
+          Chiudi <span class="ml-1 text-white/55">B</span>
+        </button>
+      </div>
+
+      <!-- 4-Tab Bar (LB / RB) -->
+      <div class="px-4 pt-3 pb-2 border-b border-violet-500/15 flex items-center gap-1.5">
+        <span class="gh-pill-key text-[10px]">LB</span>
+        <button id="ovTabBtnTelemetry" class="gh-ov-tab active gh-cut-sm flex-1 py-1.5 text-[11px] font-black uppercase cursor-pointer">
+          PC
+        </button>
+        <button id="ovTabBtnFans" class="gh-ov-tab gh-cut-sm flex-1 py-1.5 text-[11px] font-black uppercase cursor-pointer flex items-center justify-center gap-1">
+          <span>Ventole</span>
+          <span id="ovFanModeBadge" class="text-[9px] font-mono px-1 py-0.5 rounded bg-violet-950/80 text-violet-200 border border-violet-400/25">AUTO</span>
+        </button>
+        <button id="ovTabBtnPeripherals" class="gh-ov-tab gh-cut-sm flex-1 py-1.5 text-[11px] font-black uppercase cursor-pointer">
+          Setup
+        </button>
+        <button id="ovTabBtnSocial" class="gh-ov-tab gh-cut-sm flex-1 py-1.5 text-[11px] font-black uppercase cursor-pointer">
+          Social
+        </button>
+        <span class="gh-pill-key text-[10px]">RB</span>
+      </div>
+
+      <!-- Scrollable Pane Area -->
+      <div class="flex-1 overflow-y-auto gh-scrollbar p-4 space-y-3">
+        <!-- PANE 1: TELEMETRIA -->
+        <div id="ovPaneTelemetry" class="space-y-3">
+          <!-- Active Game + Live FPS -->
+          <div class="gh-cut-md gh-corners p-3 bg-violet-950/25 border border-violet-500/25 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[10px] font-mono uppercase text-white/50">Sessione Attiva</div>
+              <div id="ovActiveGameTitle" class="text-sm font-black uppercase text-white truncate">Nessun gioco attivo</div>
+              <div id="ovActiveGameMeta" class="text-[11px] font-mono text-violet-200/70 truncate">Apri GamesHub per avviare un titolo</div>
+            </div>
+            <div id="ovFpsBadge" class="gh-cut-sm px-2.5 py-1.5 bg-black/55 border border-violet-400/35 text-right shrink-0">
+              <div class="text-[9px] font-mono uppercase text-white/50">FPS</div>
+              <div id="ovFpsVal" class="text-lg font-black leading-none gh-accent-text">--</div>
+            </div>
+          </div>
+
+          <!-- 2-Col Hardware Grid -->
+          <div class="grid grid-cols-2 gap-2.5 text-xs font-mono">
+            <!-- GPU Card -->
+            <div class="gh-cut-md gh-corners p-3 bg-violet-950/25 border border-violet-500/25 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span id="ovGpuCardLabel" class="text-[10px] uppercase text-violet-300/80 font-bold">GPU</span>
+                <span id="ovGpuTemp" class="text-xs font-black gh-temp-ok">--°C</span>
+              </div>
+              <div class="flex items-end justify-between">
+                <div id="ovGpuLoad" class="text-2xl font-black gh-accent-text leading-none">--%</div>
+                <div class="text-right text-[10px] leading-tight text-white/70">
+                  <div>Hot <span id="ovGpuHot" class="text-white font-bold">--°</span></div>
+                  <div>VRAM <span id="ovGpuVramT" class="text-white font-bold">--°</span></div>
+                </div>
+              </div>
+              <div id="ovGpuBar" class="gh-led-bar"></div>
+              <div class="grid grid-cols-2 gap-x-1 text-[10px] text-white/65 pt-0.5">
+                <div>Clk <span id="ovGpuClk" class="text-white">--</span></div>
+                <div class="text-right">TBP <span id="ovGpuWatt" class="text-white">--W</span></div>
+                <div>VRAM <span id="ovGpuVram" class="text-white">--</span></div>
+                <div class="text-right">Fan <span id="ovGpuFan" class="text-white">--</span></div>
+              </div>
+            </div>
+
+            <!-- CPU Card -->
+            <div class="gh-cut-md gh-corners p-3 bg-violet-950/20 border border-sky-400/20 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span id="ovCpuCardLabel" class="text-[10px] uppercase text-sky-300/85 font-bold">CPU</span>
+                <span id="ovCpuTemp" class="text-xs font-black text-white/50">--°C</span>
+              </div>
+              <div class="flex items-end justify-between">
+                <div id="ovCpuLoad" class="text-2xl font-black text-sky-300 leading-none">--%</div>
+                <div class="text-right text-[10px] leading-tight text-white/70">
+                  <div>Clk <span id="ovCpuClk" class="text-white font-bold">--</span></div>
+                  <div>Volt <span id="ovCpuVolt" class="text-white font-bold">--</span></div>
+                </div>
+              </div>
+              <div id="ovCpuBar" class="gh-led-bar"></div>
+              <div class="flex items-center justify-between text-[10px] text-white/65 pt-0.5">
+                <span>Pwr <span id="ovCpuWatt" class="text-white">--W</span></span>
+                <span id="ovBridgeBadge" class="text-amber-300/90 font-bold">Sensori OFF</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3-Col System Strip -->
+          <div class="grid grid-cols-3 gap-2 text-[10px] font-mono">
+            <div class="gh-cut-sm p-2.5 bg-violet-950/20 border border-violet-500/18 space-y-1">
+              <div id="ovRamSpec" class="text-white/55 uppercase truncate">RAM</div>
+              <div id="ovRam" class="text-white font-bold text-xs">--/-- GB</div>
+              <div id="ovRamBar" class="gh-led-bar" style="height:5px;"></div>
+            </div>
+            <div class="gh-cut-sm p-2.5 bg-violet-950/20 border border-violet-500/18 space-y-1">
+              <div class="text-white/50 uppercase">Mobo / Pad</div>
+              <div id="ovMoboTemp" class="text-white font-bold text-xs">Mobo --°C</div>
+              <div id="ovPad" class="text-emerald-300 font-bold truncate">Pad --</div>
+            </div>
+            <div class="gh-cut-sm p-2.5 bg-violet-950/20 border border-violet-500/18 space-y-1">
+              <div class="text-white/50 uppercase">Display / Rete</div>
+              <div id="ovDisplay" class="text-white font-bold text-xs">4K 160Hz</div>
+              <div id="ovNet" class="text-emerald-300 truncate">↓0 ↑0</div>
+            </div>
+          </div>
+
+          <!-- Storage SSD / HDD Specs Card -->
+          <div id="ovStorageCard" class="gh-cut-md p-2.5 bg-violet-950/20 border border-violet-500/20 space-y-1.5 text-[10px] font-mono">
+            <div class="flex items-center justify-between">
+              <span class="uppercase text-violet-300/80 font-bold">Archiviazione SSD / HDD</span>
+              <span id="ovSsdTemp" class="text-white/55">SSD --°C</span>
+            </div>
+            <div id="ovStorageList" class="space-y-1.5">
+              <div class="text-white/45">Rilevamento dischi...</div>
+            </div>
+          </div>
+
+          <!-- Sparkline Card -->
+          <div class="gh-cut-md p-2.5 bg-black/45 border border-violet-500/20 space-y-1.5">
+            <div class="flex items-center justify-between text-[10px] font-mono">
+              <span class="uppercase text-white/55">Storico Carico (30s)</span>
+              <span class="flex items-center gap-2">
+                <span class="text-violet-300">■ GPU</span>
+                <span class="text-sky-300">■ CPU</span>
+              </span>
+            </div>
+            <canvas id="ovSparkline" width="420" height="54" class="w-full h-[54px] block"></canvas>
+          </div>
+
+          <!-- AMD ADLX Quick Strip -->
+          <div id="ovAdlxStrip" class="space-y-1.5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-white/50">AMD ADLX Rapido</div>
+            <div class="grid grid-cols-4 gap-1.5 text-[10px]">
+              <button id="ovQFsr4" data-ov-focus="1" data-ov-3d="fsr4" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">FSR 4</button>
+              <button id="ovQAfmf" data-ov-focus="1" data-ov-3d="afmf2" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">AFMF 2</button>
+              <button id="ovQAlag" data-ov-focus="1" data-ov-3d="antiLag" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Anti-Lag</button>
+              <button id="ovQCap" data-ov-focus="1" data-ov-3d="frtc" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Cap FPS</button>
+            </div>
+          </div>
+
+          <!-- HUD Performance Overlay Strip -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-widest text-white/50">
+              <span>HUD Performance In-Game</span>
+              <span id="ovHudPosLabel" class="text-violet-300 font-bold">Top-Left</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5 text-[10px]">
+              <button data-ov-focus="1" data-hud-mode="off" class="ov-hud-btn gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">OFF</button>
+              <button data-ov-focus="1" data-hud-mode="compact" class="ov-hud-btn gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Comp.</button>
+              <button data-ov-focus="1" data-hud-mode="full" class="ov-hud-btn gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Compl.</button>
+              <button data-ov-focus="1" data-hud-pos-cycle="1" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Angolo</button>
+            </div>
+          </div>
+
+          <!-- Quick Actions -->
+          <div>
+            <div class="text-[11px] font-mono uppercase tracking-widest text-white/50 mb-1.5"><span class="gh-slash">///</span>Azioni Rapide</div>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="ovHomeBtn" data-ov-focus="1" class="gh-tile active p-2.5 text-left">
+                <div class="text-[10px] font-mono uppercase text-white/55">GamesHub</div>
+                <div class="text-xs font-black uppercase mt-0.5 gh-accent-text">Apri Home</div>
+              </button>
+              <button id="ovCloseActiveBtn" data-ov-focus="1" class="gh-tile p-2.5 text-left">
+                <div class="text-[10px] font-mono uppercase text-white/55">Sessione</div>
+                <div class="text-xs font-black uppercase mt-0.5 text-white">Termina Traccia</div>
+              </button>
+              <button id="ovGoFansBtn" data-ov-focus="1" class="gh-tile p-2.5 text-left">
+                <div class="text-[10px] font-mono uppercase text-white/55">Raffreddamento</div>
+                <div class="text-xs font-black uppercase mt-0.5 text-violet-200">Ventole →</div>
+              </button>
+              <button id="ovQuickSensorBtn" data-ov-focus="1" class="gh-tile p-2.5 text-left">
+                <div class="text-[10px] font-mono uppercase text-white/55" id="ovQuickSensorSub">Bridge Admin</div>
+                <div class="text-xs font-black uppercase mt-0.5 text-emerald-300" id="ovQuickSensorLbl">Attiva Sensori</div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANE 2: VENTOLE -->
+        <div id="ovPaneFans" class="hidden space-y-3">
+          <!-- Thermal Safety Banner -->
+          <div id="ovSafetyBanner" class="gh-cut-sm px-3 py-2 bg-emerald-950/35 border border-emerald-400/30 flex items-center justify-between text-[11px] font-mono">
+            <span id="ovSafetyText" class="text-emerald-200 font-bold">Protezione termica attiva (&gt;88°C)</span>
+            <span id="ovSafetyTemps" class="text-white/75">GPU --° · CPU --°</span>
+          </div>
+
+          <!-- Global Presets -->
+          <div class="space-y-1.5">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-white/50">Profilo Rapido Globale</div>
+            <div class="grid grid-cols-4 gap-1.5 text-[11px]">
+              <button data-ov-focus="1" data-global-preset="auto" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Auto</button>
+              <button data-ov-focus="1" data-global-preset="silent" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Silenzio</button>
+              <button data-ov-focus="1" data-global-preset="balanced" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Bilanc.</button>
+              <button data-ov-focus="1" data-global-preset="turbo" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Turbo</button>
+            </div>
+          </div>
+
+          <!-- GPU Fan Card -->
+          <div class="gh-cut-md gh-corners p-3 bg-violet-950/25 border border-violet-500/30 space-y-2.5 text-xs">
+            <div class="flex items-center justify-between">
+              <div>
+                <div id="ovGpuFanTitle" class="text-[10px] font-mono uppercase text-violet-300/80">GPU</div>
+                <div class="text-sm font-black uppercase text-white">
+                  <span id="ovGpuFanRpm">0</span> RPM <span class="text-white/50 font-mono text-xs">(<span id="ovGpuFanPct">0</span>%)</span>
+                </div>
+              </div>
+              <div class="text-right font-mono text-[10px]">
+                <div id="ovGpuFanModePill" class="px-2 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-violet-200 font-bold uppercase">AUTO</div>
+                <div id="ovGpuFanTemps" class="text-white/60 mt-0.5">Edge --° · Hot --°</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+              <button data-ov-focus="1" data-gpu-mode="auto" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Auto</button>
+              <button data-ov-focus="1" data-gpu-mode="dynamic" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Dinamica</button>
+              <button data-ov-focus="1" data-gpu-mode="manual" class="gh-btn-tactical py-1.5 font-black uppercase cursor-pointer">Manuale</button>
+            </div>
+
+            <div id="ovGpuDynamicControls" class="hidden space-y-2">
+              <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+                <button data-ov-focus="1" data-gpu-preset="silent" class="gh-btn-tactical py-1 font-bold uppercase cursor-pointer">Silenzioso</button>
+                <button data-ov-focus="1" data-gpu-preset="balanced" class="gh-btn-tactical py-1 font-bold uppercase cursor-pointer">Bilanciato</button>
+                <button data-ov-focus="1" data-gpu-preset="turbo" class="gh-btn-tactical py-1 font-bold uppercase cursor-pointer">Turbo</button>
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                <button id="ovGpuZeroRpmBtn" data-ov-focus="1" class="gh-btn-tactical px-2.5 py-1 font-bold uppercase cursor-pointer">Zero-RPM: ON</button>
+                <span id="ovGpuCurveLabel" class="text-white/55">Curva hardware 5 punti</span>
+              </div>
+            </div>
+
+            <div id="ovGpuManualControls" class="hidden space-y-1.5">
+              <div class="flex items-center justify-between text-[10px] font-mono text-white/65">
+                <span>Velocità Manuale GPU</span>
+                <span id="ovGpuTargetLbl" class="text-violet-200 font-bold">50%</span>
+              </div>
+              <div data-ov-focus="1" data-stepper="gpu" class="gh-cut-sm p-2 bg-black/45 border border-violet-500/30 flex items-center gap-2 cursor-pointer">
+                <button data-step-btn="gpu:-5" class="px-2 py-0.5 bg-violet-950/70 border border-violet-400/30 rounded text-xs font-black">−</button>
+                <div id="ovGpuTargetBar" class="flex-1"></div>
+                <button data-step-btn="gpu:5" class="px-2 py-0.5 bg-violet-950/70 border border-violet-400/30 rounded text-xs font-black">+</button>
+              </div>
+              <div class="text-[9px] font-mono text-white/45">Usa ← → sul pad per regolare ±5%. &gt;82°C rampa automatica di sicurezza.</div>
+            </div>
+          </div>
+
+          <!-- Case / CPU Fans Container -->
+          <div id="ovCaseFansContainer" class="space-y-2"></div>
+        </div>
+
+        <!-- PANE 3: PERIFERICHE -->
+        <div id="ovPanePeripherals" class="hidden space-y-3">
+          <div id="ovPeripheralsContent" class="space-y-3 text-xs">
+            <div class="text-white/50 font-mono text-center py-6">Rilevamento periferiche e API audio...</div>
+          </div>
+        </div>
+
+        <!-- PANE 4: SOCIAL -->
+        <div id="ovPaneSocial" class="hidden space-y-3">
+          <div id="ovSocialContent" class="space-y-3 text-xs">
+            <div class="text-white/50 font-mono text-center py-6">Caricamento stato Social...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer (legend removed) -->
+      <div class="p-3 border-t border-violet-500/20 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <button id="ovSleepBtn" data-ov-focus="1" class="gh-cut-sm py-2 bg-indigo-950/65 hover:bg-indigo-900/65 border border-indigo-400/35 font-black uppercase text-indigo-200 cursor-pointer">
+            Sospendi PC
+          </button>
+          <button id="ovHideBtn" data-ov-focus="1" class="gh-btn-tactical py-2 font-black uppercase cursor-pointer">
+            Chiudi Overlay
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="ovBackdrop" class="flex-1 h-full bg-black/25 cursor-pointer"></div>
+  </div>
+
+  <script src="./preview-shim.js"></script>
+  <script src="./shared/spatial-nav.js"></script>
+  <script src="./overlay.js"></script>
+</body>
+</html>

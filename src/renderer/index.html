@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GamesHub</title>
+  <link rel="stylesheet" href="./tailwind.css" />
+</head>
+<body class="gh-main-body">
+  <div id="app" class="gh-app flex flex-col">
+    <div class="gh-hud-grid"></div>
+
+    <!-- TOP BAR -->
+    <header class="relative z-30 shrink-0 gh-panel gh-drag border-b border-violet-500/20 px-3 xl:px-5 h-16 flex items-center justify-between gap-2 xl:gap-3">
+      <div class="flex items-center gap-2 xl:gap-4 min-w-0 flex-1 gh-no-drag">
+        <button id="logoHomeBtn" class="flex items-center gap-2 shrink-0 cursor-pointer" title="Torna alla Libreria">
+          <svg width="32" height="32" viewBox="0 0 36 36" fill="none">
+            <polygon points="18,2 33,10 33,26 18,34 3,26 3,10" fill="#0B0714" stroke="var(--gh-accent)" stroke-width="2" />
+            <polygon points="18,8 26,18 18,28 10,18" fill="none" stroke="var(--gh-accent-2)" stroke-width="1.8" />
+            <circle cx="18" cy="18" r="3" fill="var(--gh-accent)" />
+          </svg>
+          <div class="hidden sm:flex flex-col leading-none text-left">
+            <span class="font-black tracking-wider text-sm xl:text-base uppercase">Games<span class="gh-accent-text">Hub</span></span>
+            <span class="hidden 2xl:inline text-xs font-mono text-violet-300/50 tracking-widest">SYS//COCKPIT</span>
+          </div>
+        </button>
+
+        <nav class="flex items-center gap-1 overflow-x-auto gh-scrollbar py-1 min-w-0" id="topNavTabs">
+          <span class="gh-pill-key hidden xl:inline-flex mr-0.5 shrink-0">LB</span>
+          <button data-tab="library" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Libreria</button>
+          <button data-tab="store" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Negozi</button>
+          <button data-tab="cloud" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Cloud</button>
+          <button data-tab="social" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Social</button>
+          <button data-tab="gpu" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Driver &amp; GPU</button>
+          <button data-tab="settings" class="gh-nav-btn gh-cut-sm px-2.5 xl:px-3.5 py-1.5 xl:py-2 text-xs xl:text-sm font-black uppercase tracking-wide text-white/60 hover:text-white whitespace-nowrap shrink-0 cursor-pointer">Sistema</button>
+          <span class="gh-pill-key hidden xl:inline-flex ml-0.5 shrink-0">RB</span>
+        </nav>
+      </div>
+
+      <div class="flex items-center gap-1.5 xl:gap-2 shrink-0 gh-no-drag">
+        <div id="topTelemetryPill" class="hidden lg:flex items-center gap-2 px-2.5 py-1.5 gh-cut-sm bg-violet-950/35 border border-violet-500/25 text-xs font-mono">
+          <span class="w-2 h-2 rotate-45 shrink-0" style="background: var(--gh-accent); box-shadow: 0 0 8px var(--gh-accent);"></span>
+          <span id="topGpuName" class="text-white font-bold whitespace-nowrap">GPU</span>
+          <span class="hidden 2xl:inline text-white/30">|</span>
+          <span id="topDisplayInfo" class="hidden 2xl:inline text-violet-200 whitespace-nowrap">--Hz</span>
+          <span class="text-white/30">|</span>
+          <span id="topCpuInfo" class="gh-accent-text font-bold whitespace-nowrap">CPU --%</span>
+        </div>
+
+        <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 gh-cut-sm bg-violet-950/30 border border-violet-500/20 text-xs font-mono text-white/80">
+          <span id="padDot" class="w-2 h-2 rounded-full bg-white/30"></span>
+          <span id="padLabel">Pad</span>
+        </div>
+
+        <div id="liveClock" class="text-xs font-mono font-bold text-white/90 tabular-nums w-11 text-right">--:--</div>
+
+        <button id="openSearchBtn" class="gh-btn-tactical px-2.5 h-8 inline-flex items-center gap-1.5 text-xs text-white/85 cursor-pointer" title="Ricerca Globale (Ctrl+K)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="hidden xl:inline font-mono text-[10px]">Ctrl+K</span>
+        </button>
+        <button id="fullscreenBtn" class="gh-btn-tactical w-8 h-8 inline-flex items-center justify-center text-xs text-white/80 cursor-pointer" title="Schermo intero (F11)">⛶</button>
+        <button id="hideTrayBtn" class="gh-btn-tactical w-8 h-8 inline-flex items-center justify-center text-xs text-white/80 cursor-pointer" title="Riduci nella tray">—</button>
+      </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="relative z-1 flex flex-1 min-h-0">
+      <aside class="w-12 sm:w-14 shrink-0 border-r border-violet-500/20 bg-[#05040A]/90 flex flex-col items-center pt-4 pb-4 gap-3 z-10">
+        <button id="openOverlayBtn" class="w-9 h-9 sm:w-10 sm:h-10 gh-cut-sm flex items-center justify-center border border-violet-400/30 bg-violet-950/35 hover:bg-violet-900/45 cursor-pointer" title="Apri Command Center Overlay (Alt+G / Tasto Guida)">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--gh-accent)" stroke-width="2.2">
+            <rect x="3" y="4" width="18" height="16" />
+            <line x1="9" y1="4" x2="9" y2="20" />
+            <line x1="13" y1="9" x2="18" y2="9" />
+            <line x1="13" y1="14" x2="17" y2="14" />
+          </svg>
+        </button>
+        <button id="railAddBtn" class="w-9 h-9 sm:w-10 sm:h-10 gh-cut-sm flex items-center justify-center border border-violet-400/25 bg-violet-950/25 hover:bg-violet-900/40 text-violet-200 font-black text-lg cursor-pointer" title="Aggiungi gioco .exe manuale">+</button>
+        <div class="mt-auto flex flex-col items-center gap-2 text-xs text-white/45">
+          <span class="gh-pill-key" title="Scorciatoia Overlay">G</span>
+        </div>
+      </aside>
+
+      <main id="screenRoot" class="flex-1 min-w-0 p-4 sm:p-6 pb-16 overflow-y-auto gh-scrollbar"></main>
+    </div>
+
+    <!-- MODAL AGGIUNGI .EXE MANUALE -->
+    <div id="customModal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm hidden flex items-center justify-center p-4">
+      <div class="gh-panel gh-cut-lg gh-corners w-full max-w-md p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-black uppercase"><span class="gh-slash">///</span>Aggiungi Eseguibile</h3>
+          <button id="closeModalBtn" class="gh-btn-tactical px-2.5 py-1 text-xs font-bold uppercase cursor-pointer">Esc</button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div class="space-y-1">
+            <label class="text-white/65 font-mono uppercase">Titolo gioco</label>
+            <input id="cmTitle" type="text" placeholder="Es. Elden Ring" class="w-full px-3 py-2 gh-cut-sm bg-violet-950/30 border border-violet-500/25 text-white focus:outline-none focus:border-violet-400" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-white/65 font-mono uppercase">File eseguibile (.exe)</label>
+            <div class="flex gap-2">
+              <input id="cmExe" type="text" readonly placeholder="Seleziona file..." class="flex-1 px-3 py-2 gh-cut-sm bg-violet-950/30 border border-violet-500/25 text-white/80 font-mono" />
+              <button id="cmPickExe" class="gh-btn-tactical px-3 py-2 font-bold uppercase cursor-pointer shrink-0">Sfoglia</button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="text-white/65 font-mono uppercase">Copertina (opzionale)</label>
+            <div class="flex gap-2">
+              <input id="cmPoster" type="text" readonly placeholder="Auto o scegli immagine..." class="flex-1 px-3 py-2 gh-cut-sm bg-violet-950/30 border border-violet-500/25 text-white/80 font-mono" />
+              <button id="cmPickPoster" class="gh-btn-tactical px-3 py-2 font-bold uppercase cursor-pointer shrink-0">Sfoglia</button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="text-white/65 font-mono uppercase">Piattaforma / Etichetta</label>
+            <select id="cmPlatform" class="w-full px-3 py-2 gh-cut-sm bg-[#0E091A] border border-violet-500/25 text-white">
+              <option value="Local">Locale (.exe)</option>
+              <option value="Steam">Steam</option>
+              <option value="Xbox">Xbox</option>
+              <option value="GOG">GOG</option>
+              <option value="Epic">Epic</option>
+              <option value="Amazon">Amazon</option>
+              <option value="EA">EA</option>
+              <option value="Ubisoft">Ubisoft</option>
+              <option value="Battle.net">Battle.net</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="cmCancelBtn" class="gh-btn-tactical px-4 py-2 text-xs font-bold uppercase cursor-pointer">Annulla</button>
+          <button id="cmSaveBtn" class="gh-btn-primary px-5 py-2 text-xs cursor-pointer">Aggiungi</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM ADAPTIVE BAR -->
+    <footer class="relative z-30 shrink-0 gh-panel border-t border-violet-500/20 px-4 sm:px-6 h-12 flex items-center justify-between gap-3 text-xs">
+      <div id="bottomPrompts" class="flex items-center gap-3 sm:gap-4 overflow-x-auto gh-scrollbar whitespace-nowrap"></div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span class="text-white/45 font-mono uppercase hidden sm:inline">Input:</span>
+        <button data-input="xbox" class="input-mode-btn gh-cut-sm px-2.5 py-1 border text-xs font-bold uppercase cursor-pointer">Xbox</button>
+        <button data-input="steam" class="input-mode-btn gh-cut-sm px-2.5 py-1 border text-xs font-bold uppercase cursor-pointer">Steam</button>
+        <button data-input="mkb" class="input-mode-btn gh-cut-sm px-2.5 py-1 border text-xs font-bold uppercase cursor-pointer">M+KB</button>
+      </div>
+    </footer>
+
+    <div id="toast" class="gh-toast text-xs font-bold uppercase tracking-wide text-white hidden"></div>
+
+    <!-- ZERO-FLICKER EMBEDDED OVERLAY (inside fullscreen GamesHub) -->
+    <div id="embeddedOverlayWrap" class="fixed inset-0 z-50 opacity-0 pointer-events-none transition-opacity duration-150">
+      <iframe id="embeddedOverlayFrame" src="./overlay.html" class="w-full h-full border-0 bg-transparent"></iframe>
+    </div>
+  </div>
+
+  <script src="./preview-shim.js"></script>
+  <script src="./shared/platforms.js"></script>
+  <script src="./shared/spatial-nav.js"></script>
+  <script src="./shared/ui-sounds.js"></script>
+  <script src="./shared/price-chart.js"></script>
+  <script src="./shared/global-search.js"></script>
+  <script src="./shared/onboarding.js"></script>
+  <script src="./tabs/store.js"></script>
+  <script src="./tabs/cloud.js"></script>
+  <script src="./tabs/social.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

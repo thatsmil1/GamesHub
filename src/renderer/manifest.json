@@ -1,0 +1,16 @@
+{
+  "name": "GamesHub Companion",
+  "short_name": "GamesHub",
+  "start_url": "/mobile.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#040407",
+  "theme_color": "#0C0715",
+  "icons": [
+    {
+      "src": "/assets/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

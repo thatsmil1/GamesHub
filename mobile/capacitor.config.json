@@ -1,0 +1,24 @@
+{
+  "appId": "com.gameshub.companion",
+  "appName": "GamesHub",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#07040F",
+  "server": {
+    "androidScheme": "https",
+    "allowMixedContent": true,
+    "cleartext": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#07040F",
+      "overlaysWebView": false
+    },
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "backgroundColor": "#07040F",
+      "showSpinner": false
+    }
+  }
+}
