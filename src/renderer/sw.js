@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gameshub-pwa-v20';
+const CACHE_NAME = 'gameshub-pwa-v21';
 const SHELL_ASSETS = [
   '/mobile.html',
   '/tailwind.css',

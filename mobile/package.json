@@ -1,6 +1,6 @@
 {
   "name": "gameshub-mobile-companion",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "GamesHub Mobile Companion (Android / iOS) — Capacitor wrapper",
   "private": true,
   "scripts": {

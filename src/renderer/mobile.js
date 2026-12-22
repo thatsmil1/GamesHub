@@ -2,7 +2,7 @@
   const api = window.gameshub;
   const P = window.GH_PLATFORMS;
   const TAB_ORDER = ['library', 'store', 'social', 'wishlist', 'cockpit', 'system'];
-  const MOBILE_APP_VERSION = '0.6.1';
+  const MOBILE_APP_VERSION = '0.6.2';
   const GITHUB_RELEASES_API = 'https://api.github.com/repos/thatsmil1/GamesHub/releases/latest';
 
   function cmpVer(a, b) {
@@ -66,6 +66,8 @@
     libQuery: '',
     libFilter: 'Tutti',
     libDetail: null,
+    hiddenGames: [],
+    showHidden: false,
     storeSub: 'deals',
     storePlat: 'all',
     priceMin: '',
@@ -315,10 +317,11 @@
             <div class="p-4 space-y-2.5">
               <button data-act="m-launch" data-id="${esc(g.id)}" class="gh-btn-primary m-tap-btn w-full text-sm">▶ Gioca sul PC</button>
               <button data-act="m-lib-to-store" data-id="${esc(g.id)}" class="gh-btn-tactical m-tap-btn w-full text-xs uppercase text-violet-100">Prezzi, Recensioni &amp; Galleria →</button>
+              <button data-act="m-lib-toggle-hidden" data-id="${esc(g.id)}" class="gh-btn-tactical m-tap-btn w-full text-xs uppercase ${st.hiddenGames.includes(g.id) ? 'border-emerald-400/60 text-emerald-200' : 'border-amber-400/45 text-amber-200'}">${st.hiddenGames.includes(g.id) ? 'Mostra in libreria' : 'Nascondi dalla libreria'}</button>
             </div>
           </div>
           <div class="m-card p-4 space-y-3">
-            <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Profilo RX 9070 XT</div>
+            <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Profilo GPU</div>
             <div class="grid grid-cols-2 gap-2.5">
               ${tBtn('fsr4', 'FSR 4', p.fsr4)}
               ${tBtn('fsrFg', 'FSR FG', p.fsrFg)}
@@ -330,9 +333,12 @@
       `;
     }
 
-    const hero = st.games[0];
-    const recent = st.games.slice(0, 4);
-    const filtered = st.games.filter(g => {
+    const hiddenSet = new Set(st.hiddenGames || []);
+    const visibleGames = st.showHidden ? st.games : st.games.filter(g => !hiddenSet.has(g.id));
+    const hiddenCount = st.games.filter(g => hiddenSet.has(g.id)).length;
+    const hero = visibleGames[0];
+    const recent = visibleGames.slice(0, 4);
+    const filtered = visibleGames.filter(g => {
       const okF = st.libFilter === 'Tutti' || g.platform === st.libFilter;
       const q = st.libQuery.trim().toLowerCase();
       return okF && (!q || g.title.toLowerCase().includes(q));
@@ -404,7 +410,10 @@
         </section>
 
         <div class="space-y-3">
-          <div class="text-sm font-black uppercase tracking-wide"><span class="gh-slash">///</span>Libreria [${filtered.length}]</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-sm font-black uppercase tracking-wide"><span class="gh-slash">///</span>Libreria [${filtered.length}]</div>
+            ${hiddenCount > 0 ? `<button data-act="m-toggle-hidden" class="px-3 py-1 rounded-xl border text-xs font-mono font-bold ${st.showHidden ? 'border-amber-400/70 bg-amber-950/55 text-amber-200' : 'border-violet-400/30 bg-black/45 text-white/75'}">${st.showHidden ? 'Nascondi (' + hiddenCount + ')' : 'Nascosti (' + hiddenCount + ')'}</button>` : ''}
+          </div>
           <input id="mLibSearch" type="text" value="${esc(st.libQuery)}" placeholder="Cerca gioco..." class="m-input w-full px-3.5 bg-violet-950/40 border border-violet-400/30 font-mono text-white placeholder:text-white/55" />
           <div class="grid grid-cols-2 gap-3">
             ${filtered.map(g => `
@@ -1424,6 +1433,14 @@
     } else if (act === 'm-update-notes') {
       st.appUpdateNotesOpen = !st.appUpdateNotesOpen;
       render();
+    } else if (act === 'm-toggle-hidden') {
+      st.showHidden = !st.showHidden;
+      render();
+    } else if (act === 'm-lib-toggle-hidden') {
+      const r = await api.cmd('libToggleHidden', el.dataset.id).catch(() => null);
+      if (r && r.meta && Array.isArray(r.meta.hiddenGames)) st.hiddenGames = r.meta.hiddenGames;
+      toast(st.hiddenGames.includes(el.dataset.id) ? 'Gioco nascosto' : 'Gioco ripristinato');
+      render();
     } else if (act === 'm-retry-sync') {
       toast('Riconnessione al PC...'); boot();
     } else if (act === 'm-sleep') {
@@ -1460,7 +1477,7 @@
       render();
     }
 
-    const [lib, tel, perif, acc, wl, feed, comp, profs, soc, mus, sp, cld] = await Promise.all([
+    const [lib, tel, perif, acc, wl, feed, comp, profs, soc, mus, sp, cld, libMeta] = await Promise.all([
       api.getLibrary().catch(() => null),
       api.getTelemetry().catch(() => null),
       api.getPeripherals().catch(() => null),
@@ -1472,7 +1489,8 @@
       api.cmd('socialGetOverview', { forceFriends: false }).catch(() => null),
       api.cmd('musicGetAccounts').catch(() => null),
       api.cmd('spotifyGetStatus').catch(() => null),
-      api.cmd('cloudGetStatus').catch(() => null)
+      api.cmd('cloudGetStatus').catch(() => null),
+      api.cmd('libMetaGet').catch(() => null)
     ]);
 
     if (!lib && !tel) {
@@ -1495,6 +1513,7 @@
     if (soc) st.socialOverview = soc;
     if (mus) st.musicAccounts = mus;
     if (cld) st.cloudStatus = cld;
+    if (libMeta && Array.isArray(libMeta.hiddenGames)) st.hiddenGames = libMeta.hiddenGames;
     if (sp) {
       st.spotifyStatus = sp;
       if (sp.connected) {

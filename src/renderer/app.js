@@ -18,6 +18,7 @@
     showGameDetail: false,
     libraryFilter: 'Tutti',
     libraryQuery: '',
+    showHiddenGames: false,
     libZone: 'hero',
     heroBtnIdx: 0,
     recentIdx: 0,
@@ -130,12 +131,24 @@
     return state.games.find(g => g.id === id) || state.games[0] || null;
   }
 
+  function isGameHidden(gameId) {
+    const list = (state.libMeta && Array.isArray(state.libMeta.hiddenGames)) ? state.libMeta.hiddenGames : [];
+    return list.includes(gameId);
+  }
+
   function getFilteredGames() {
     const allowedTags = (state.libMeta && state.libMeta.allowedTags) || ['Preferiti', 'Da finire', 'In corso', 'Completati', 'Co-op', '4K Showcase'];
     return state.games.filter(g => {
+      const hidden = isGameHidden(g.id);
+      if (state.libraryFilter === 'Nascosti') {
+        if (!hidden) return false;
+      } else if (hidden && !state.showHiddenGames) {
+        return false;
+      }
       const gTags = getGameTags(g.id);
       const okFilter =
         state.libraryFilter === 'Tutti' ||
+        state.libraryFilter === 'Nascosti' ||
         (state.libraryFilter === 'Installati' && g.installed) ||
         (allowedTags.includes(state.libraryFilter) && gTags.includes(state.libraryFilter)) ||
         g.platform === state.libraryFilter;
@@ -254,13 +267,15 @@
   }
 
   function renderLibrary() {
-    const hero = getGame(state.selectedGameId);
+    const visibleGames = state.showHiddenGames ? state.games : state.games.filter(g => !isGameHidden(g.id));
+    const hiddenCount = state.games.filter(g => isGameHidden(g.id)).length;
+    const hero = (visibleGames.find(g => g.id === state.selectedGameId) || visibleGames[0] || getGame(state.selectedGameId));
     if (hero) applyDynamicTheme(hero);
 
-    const recent = state.games.slice(0, 4);
-    const activePlatforms = [...new Set(state.games.map(g => g.platform))];
+    const recent = visibleGames.slice(0, 4);
+    const activePlatforms = [...new Set(visibleGames.map(g => g.platform))];
     const allowedTags = (state.libMeta && state.libMeta.allowedTags) || ['Preferiti', 'Da finire', 'In corso', 'Completati', 'Co-op', '4K Showcase'];
-    const filters = ['Tutti', 'Installati', ...allowedTags, ...activePlatforms];
+    const filters = ['Tutti', 'Installati', ...allowedTags, ...activePlatforms, ...(hiddenCount > 0 ? ['Nascosti'] : [])];
     const filtered = getFilteredGames();
 
     if (!hero) {
@@ -349,6 +364,7 @@
             <div class="flex items-center gap-2">
               <input id="librarySearchInput" type="text" value="${escapeHtml(state.libraryQuery)}" placeholder="Cerca titolo..." class="w-full sm:w-52 px-3 py-1.5 gh-cut-sm bg-violet-950/25 border border-violet-500/25 text-xs font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-violet-400" />
               <button data-action="open-diary" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer text-amber-200" title="Diario del Gamer">Diario</button>
+              ${hiddenCount > 0 ? `<button data-action="toggle-hidden-games" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer ${state.showHiddenGames ? 'border-amber-400/70 bg-amber-950/50 text-amber-200' : 'text-white/70'}" title="Mostra o nascondi giochi nascosti">${state.showHiddenGames ? 'Nascondi (' + hiddenCount + ')' : 'Mostra nascosti (' + hiddenCount + ')'}</button>` : ''}
               <button data-action="open-add" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer">+ .exe</button>
               <button data-action="rescan" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer" title="Riscansiona piattaforme">↻</button>
             </div>
@@ -358,7 +374,8 @@
             ${filters.map(f => {
               const active = state.libraryFilter === f;
               if (PLATFORM_FILTER_SET.has(f)) return platformFilterBtn('lib-filter', f, active);
-              return `<button data-action="lib-filter" data-filter="${f}" class="gh-cut-sm px-3 py-1.5 text-xs font-black uppercase border whitespace-nowrap cursor-pointer ${active ? 'border-violet-400/80 bg-violet-500/25 text-white' : 'border-violet-500/18 bg-violet-950/25 text-white/60 hover:text-white'}">${f}</button>`;
+              const lbl = f === 'Nascosti' ? `Nascosti (${hiddenCount})` : f;
+              return `<button data-action="lib-filter" data-filter="${f}" class="gh-cut-sm px-3 py-1.5 text-xs font-black uppercase border whitespace-nowrap cursor-pointer ${active ? 'border-violet-400/80 bg-violet-500/25 text-white' : 'border-violet-500/18 bg-violet-950/25 text-white/60 hover:text-white'}">${lbl}</button>`;
             }).join('')}
           </div>
 
@@ -398,7 +415,10 @@
       <div class="max-w-7xl mx-auto space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <button data-action="back-library" class="gh-btn-tactical px-3.5 py-1.5 text-xs font-black uppercase text-white/85 hover:text-white cursor-pointer">← Torna alla Libreria</button>
-          ${g.isCustom ? `<button data-action="remove-custom" data-id="${g.id}" class="gh-cut-sm px-3.5 py-1.5 text-xs font-black uppercase bg-rose-950/60 border border-rose-400/40 text-rose-200 cursor-pointer">Rimuovi gioco</button>` : ''}
+          <div class="flex flex-wrap gap-2">
+            <button data-action="lib-toggle-hidden" data-id="${g.id}" class="gh-cut-sm px-3.5 py-1.5 text-xs font-black uppercase border cursor-pointer ${isGameHidden(g.id) ? 'border-emerald-400/55 bg-emerald-950/55 text-emerald-200' : 'border-amber-400/45 bg-amber-950/45 text-amber-200'}">${isGameHidden(g.id) ? 'Mostra in libreria' : 'Nascondi dalla libreria'}</button>
+            ${g.isCustom ? `<button data-action="remove-custom" data-id="${g.id}" class="gh-cut-sm px-3.5 py-1.5 text-xs font-black uppercase bg-rose-950/60 border border-rose-400/40 text-rose-200 cursor-pointer">Rimuovi gioco</button>` : ''}
+          </div>
         </div>
 
         <section class="relative gh-cut-lg gh-corners border border-violet-500/25 gh-card-active p-6 sm:p-8 min-h-[240px] flex flex-col justify-end overflow-hidden">
@@ -1342,6 +1362,18 @@
     } else if (act === 'close-diary') {
       state.diaryModalOpen = false;
       uiSnd('back');
+      render();
+    } else if (act === 'toggle-hidden-games') {
+      state.showHiddenGames = !state.showHiddenGames;
+      if (!state.showHiddenGames && state.libraryFilter === 'Nascosti') state.libraryFilter = 'Tutti';
+      render();
+    } else if (act === 'lib-toggle-hidden') {
+      const gid = el.dataset.id;
+      const r = await window.gameshub.cmd('libToggleHidden', gid);
+      if (r && r.meta) state.libMeta = { ...state.libMeta, ...r.meta };
+      const nowHidden = isGameHidden(gid);
+      showToast(nowHidden ? 'Gioco nascosto dalla libreria' : 'Gioco ripristinato in libreria');
+      uiSnd('confirm');
       render();
     } else if (act === 'lib-toggle-tag') {
       const r = await window.gameshub.cmd('libToggleTag', { gameId: el.dataset.id, tag: el.dataset.tag });

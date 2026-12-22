@@ -148,8 +148,19 @@ function getLibraryMeta() {
     customCovers: raw && typeof raw.customCovers === 'object' && raw.customCovers ? raw.customCovers : {},
     saveDirs: raw && typeof raw.saveDirs === 'object' && raw.saveDirs ? raw.saveDirs : {},
     backups: raw && typeof raw.backups === 'object' && raw.backups ? raw.backups : {},
-    sessions: Array.isArray(raw && raw.sessions) ? raw.sessions : []
+    sessions: Array.isArray(raw && raw.sessions) ? raw.sessions : [],
+    hiddenGames: Array.isArray(raw && raw.hiddenGames) ? raw.hiddenGames : []
   };
+}
+
+function toggleHiddenGame(gameId) {
+  if (!gameId) return getLibraryMeta();
+  const meta = getLibraryMeta();
+  const set = new Set(meta.hiddenGames || []);
+  if (set.has(gameId)) set.delete(gameId);
+  else set.add(gameId);
+  meta.hiddenGames = [...set];
+  return saveLibraryMeta(meta);
 }
 
 function saveLibraryMeta(data) {
@@ -389,6 +400,7 @@ module.exports = {
   getLibraryMeta,
   saveLibraryMeta,
   toggleGameTag,
+  toggleHiddenGame,
   setCustomCover,
   setGameSaveDir,
   addSaveBackupRecord,

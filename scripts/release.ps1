@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$Version,
-  [string]$Notes = ''
+  [string]$Notes = '',
+  [switch]$NoLocalInstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,4 +52,36 @@ if (-not (Test-Path $gh)) { $gh = 'gh' }
 $relNotes = if ($Notes) { $Notes } else { "### Novita`n- Rilascio GamesHub v$ver (Windows .exe + Android APK firmato)." }
 & $gh release create "v$ver" $exe --title "GamesHub v$ver" --notes $relNotes
 
-Write-Host ">>> FATTO! GitHub Actions sta compilando e allegando l'APK firmato su v$ver." -ForegroundColor Green
+if (-not $NoLocalInstall) {
+  Write-Host ">>> Aggiorno automaticamente GamesHub su questo PC..." -ForegroundColor Cyan
+  Get-Process -Name 'GamesHub','electron' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+  Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '/S' -Wait
+  $installedExe = Join-Path $env:LOCALAPPDATA 'Programs\GamesHub\GamesHub.exe'
+  if (Test-Path $installedExe) {
+    Start-Process -FilePath $installedExe -ArgumentList '--tray'
+  }
+
+  # Optional wireless ADB auto-update for connected Android phone
+  if (Get-Command adb -ErrorAction SilentlyContinue) {
+    $devs = @(adb devices | Select-String -Pattern '\tdevice$')
+    if ($devs.Count -gt 0) {
+      Write-Host ">>> Telefono ADB rilevato! Attendo APK firmato v$ver e aggiorno..." -ForegroundColor Cyan
+      Start-Sleep -Seconds 8
+      $runId = (& $gh run list --workflow build-mobile.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+      if ($runId) {
+        & $gh run watch $runId --exit-status --interval 15
+        $tmpApk = Join-Path $env:TEMP "GamesHub-v$ver.apk"
+        & $gh release download "v$ver" --pattern '*.apk' --output $tmpApk --clobber
+        if (Test-Path $tmpApk) {
+          adb install -r $tmpApk
+          Remove-Item $tmpApk -Force -ErrorAction SilentlyContinue
+        }
+      }
+    } else {
+      Write-Host ">>> Nessun telefono ADB collegato: apri GamesHub Mobile -> Sistema -> Aggiornamenti App per aggiornare in 1 tap." -ForegroundColor Yellow
+    }
+  }
+}
+
+Write-Host ">>> FATTO! GamesHub v$ver pubblicato e aggiornato!" -ForegroundColor Green

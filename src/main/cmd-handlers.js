@@ -82,6 +82,10 @@ function registerCommands(ipcMain, previewHandlers, deps) {
       const meta = deps.store.toggleGameTag(gameId, tag);
       return { ok: true, meta };
     },
+    libToggleHidden: gameId => {
+      const meta = deps.store.toggleHiddenGame(gameId);
+      return { ok: true, meta };
+    },
     libPickCustomCover: async gameId => {
       if (!deps.dialog || !gameId) return { ok: false, error: 'Dialog non disponibile' };
       const res = await deps.dialog.showOpenDialog(deps.getMainWindow ? deps.getMainWindow() : undefined, {
