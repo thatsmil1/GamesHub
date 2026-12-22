@@ -1,6 +1,6 @@
 {
   "name": "gameshub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "GamesHub — Console & Gaming Cockpit nativo Windows 11",
   "author": "GamesHub",
   "main": "src/main/main.js",

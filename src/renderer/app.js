@@ -43,6 +43,9 @@
     tgTokenDraft: '',
     tgChatDraft: '',
     tgGuideOpen: false,
+    appUpdate: null,
+    appUpdateNotesOpen: false,
+    appUpdatePoll: null,
     diaryModalOpen: false,
     detailShots: { gameId: null, items: [], loading: false },
     shotModalIdx: null,
@@ -204,6 +207,16 @@
       const dot = document.getElementById('padDot');
       dot.className = `w-2 h-2 rounded-full ${pad.connected ? 'bg-emerald-400' : 'bg-white/25'}`;
       document.getElementById('padLabel').textContent = pad.connected ? (pad.batteryLabel || 'Pad OK') : 'Pad';
+    }
+    const updBadge = document.getElementById('topUpdateBadge');
+    if (updBadge) {
+      const u = state.appUpdate;
+      if (u && u.updateAvailable) {
+        updBadge.textContent = `↑ v${u.latestVersion}`;
+        updBadge.classList.remove('hidden');
+      } else {
+        updBadge.classList.add('hidden');
+      }
     }
   }
 
@@ -829,6 +842,64 @@
 
         <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
           ${(() => {
+            const u = state.appUpdate || {};
+            const dl = u.download || { state: 'idle', pct: 0, downloadedMb: 0, totalMb: 0 };
+            const isDl = dl.state === 'downloading' || dl.state === 'launching';
+            const formatNotes = raw => String(raw || 'Nessun dettaglio disponibile per questa versione.')
+              .split(/\r?\n/)
+              .map(line => line.trim())
+              .filter(Boolean)
+              .map(line => {
+                const safe = escapeHtml(line).replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white">$1</strong>');
+                if (/^#{1,3}\s+/.test(line)) {
+                  return `<div class="text-violet-200 font-black uppercase text-[10px] pt-1.5">${safe.replace(/^#{1,3}\s+/, '')}</div>`;
+                }
+                if (/^[-*•]\s+/.test(line)) {
+                  return `<div class="pl-2 text-white/80">• ${safe.replace(/^[-*•]\s+/, '')}</div>`;
+                }
+                return `<div class="text-white/75">${safe}</div>`;
+              }).join('');
+            return `
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Aggiornamenti GamesHub</div>
+                  <span class="px-2 py-0.5 rounded bg-violet-950/70 border border-violet-400/35 text-violet-200 font-mono text-[10px] font-bold">v${escapeHtml(u.currentVersion || '0.6.0')}</span>
+                  ${u.updateAvailable
+                    ? `<span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-400/70 text-amber-200 font-mono text-[10px] font-bold animate-pulse">Nuova versione disponibile: v${escapeHtml(u.latestVersion)}</span>`
+                    : (u.ok ? `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-400/50 text-emerald-300 font-mono text-[10px] font-bold">Aggiornato</span>` : '')}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button data-action="app-update-check" class="gh-btn-tactical px-3 py-1.5 font-black uppercase cursor-pointer">Controlla Ora</button>
+                  ${u.notes ? `<button data-action="app-update-toggle-notes" class="gh-btn-tactical px-3 py-1.5 font-black uppercase cursor-pointer">${state.appUpdateNotesOpen ? 'Chiudi novità ▴' : 'Novità e bug fix ▾'}</button>` : ''}
+                  ${u.updateAvailable && u.windowsAsset ? `<button data-action="app-update-download" ${isDl ? 'disabled' : ''} class="gh-btn-primary px-3.5 py-1.5 text-[11px] cursor-pointer">${dl.state === 'launching' ? 'Avvio installer...' : (dl.state === 'downloading' ? `Download ${dl.pct}%` : 'Aggiorna Ora')}</button>` : ''}
+                  ${u.releaseUrl ? `<button data-action="open-url" data-url="${escapeHtml(u.releaseUrl)}" class="gh-btn-tactical px-2.5 py-1.5 font-bold uppercase cursor-pointer">GitHub ↗</button>` : ''}
+                </div>
+              </div>
+              ${isDl ? `
+                <div class="space-y-1 font-mono text-[11px]">
+                  <div class="flex justify-between text-violet-200">
+                    <span>${dl.state === 'launching' ? 'Avvio installer Windows e chiusura automatica di GamesHub...' : `Download ${escapeHtml(dl.fileName || '')}`}</span>
+                    <span>${dl.downloadedMb} / ${dl.totalMb || '?'} MB (${dl.pct}%)</span>
+                  </div>
+                  <div class="h-2 rounded-full bg-black/60 border border-violet-400/30 overflow-hidden">
+                    <div class="h-full bg-gradient-to-r from-violet-500 to-emerald-400 transition-all" style="width:${dl.pct}%;"></div>
+                  </div>
+                </div>
+              ` : ''}
+              ${dl.state === 'error' && dl.error ? `<div class="gh-cut-sm p-2.5 bg-rose-950/60 border border-rose-400/50 text-rose-200 font-mono text-[11px]">${escapeHtml(dl.error)}</div>` : ''}
+              ${state.appUpdateNotesOpen && u.notes ? `
+                <div class="gh-cut-sm p-3.5 bg-violet-950/30 border border-violet-400/30 space-y-1 font-mono text-[11px] leading-relaxed">
+                  <div class="text-xs font-black text-white uppercase">${escapeHtml(u.releaseName || ('v' + u.latestVersion))}${u.publishedAt ? ` <span class="text-white/45 font-normal">· ${new Date(u.publishedAt).toLocaleDateString('it-IT')}</span>` : ''}</div>
+                  ${formatNotes(u.notes)}
+                </div>
+              ` : ''}
+              ${!u.ok && u.error ? `<div class="text-[11px] font-mono text-white/50">Controllo non riuscito: ${escapeHtml(u.error)}</div>` : ''}
+            `;
+          })()}
+        </div>
+
+        <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
+          ${(() => {
             const al = state.alertsState || { settings: {}, items: [], unreadCount: 0 };
             const as = al.settings || {};
             const aBtn = (key, lbl, val) => `<button data-action="alert-toggle" data-key="${key}" data-val="${val ? '0' : '1'}" class="gh-cut-sm px-3 py-1.5 border font-black uppercase cursor-pointer ${val ? 'border-emerald-400/70 bg-emerald-950/55 text-emerald-200' : 'border-violet-500/20 bg-violet-950/30 text-white/60'}">${lbl}: ${val ? 'ON' : 'OFF'}</button>`;
@@ -1192,6 +1263,36 @@
       render();
     } else if (act === 'open-onboarding') {
       if (window.GH_ONBOARDING) window.GH_ONBOARDING.open(getTabContext());
+    } else if (act === 'app-update-check') {
+      showToast('Controllo aggiornamenti su GitHub...');
+      const u = await window.gameshub.cmd('appCheckUpdate', true).catch(() => null);
+      if (u) {
+        state.appUpdate = u;
+        if (u.updateAvailable) state.appUpdateNotesOpen = true;
+        showToast(u.updateAvailable ? `Nuova versione disponibile: v${u.latestVersion}!` : (u.ok ? 'GamesHub è aggiornato!' : (u.error || 'Errore controllo')));
+      }
+      render();
+    } else if (act === 'app-update-toggle-notes') {
+      state.appUpdateNotesOpen = !state.appUpdateNotesOpen;
+      render();
+    } else if (act === 'app-update-download') {
+      const r = await window.gameshub.cmd('appDownloadUpdate').catch(() => null);
+      if (!r || !r.ok) { showToast((r && r.error) || 'Errore avvio download'); return; }
+      if (state.appUpdate) state.appUpdate.download = r.download;
+      showToast('Download aggiornamento avviato...');
+      render();
+      if (state.appUpdatePoll) clearInterval(state.appUpdatePoll);
+      state.appUpdatePoll = setInterval(async () => {
+        const pr = await window.gameshub.cmd('appGetUpdateProgress').catch(() => null);
+        if (pr && state.appUpdate) {
+          state.appUpdate.download = pr;
+          if (state.activeTab === 'settings') render();
+          if (pr.state === 'error' || pr.state === 'launching' || pr.state === 'idle') {
+            clearInterval(state.appUpdatePoll);
+            state.appUpdatePoll = null;
+          }
+        }
+      }, 400);
     } else if (act === 'alert-toggle') {
       const r = await window.gameshub.cmd('alertsUpdateSettings', { [el.dataset.key]: el.dataset.val === '1' });
       if (r && r.state) state.alertsState = r.state;
@@ -1304,6 +1405,8 @@
   document.getElementById('fullscreenBtn').onclick = () => window.gameshub.toggleFullscreen();
   const openSearchBtn = document.getElementById('openSearchBtn');
   if (openSearchBtn) openSearchBtn.onclick = () => { if (window.GH_GLOBAL_SEARCH) window.GH_GLOBAL_SEARCH.show(getTabContext()); };
+  const topUpdateBadge = document.getElementById('topUpdateBadge');
+  if (topUpdateBadge) topUpdateBadge.onclick = () => { state.appUpdateNotesOpen = true; navigateToView('settings'); };
   document.getElementById('hideTrayBtn').onclick = () => window.gameshub.hideMain();
   document.getElementById('closeModalBtn').onclick = closeAddModal;
   document.getElementById('cmCancelBtn').onclick = closeAddModal;
@@ -1687,6 +1790,13 @@
     if (state.settings && state.settings.onboardingDone === false && window.GH_ONBOARDING) {
       window.GH_ONBOARDING.open(getTabContext());
     }
+    window.gameshub.cmd('appCheckUpdate', false).then(u => {
+      if (u) {
+        state.appUpdate = u;
+        updateTopBar();
+        if (state.activeTab === 'settings') render();
+      }
+    }).catch(() => {});
   }
   boot();
 })();

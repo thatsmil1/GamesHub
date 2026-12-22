@@ -6,6 +6,7 @@ const musicAccounts = require('./music-accounts');
 const spotifyConnect = require('./spotify-connect');
 const cloudGaming = require('./cloud-gaming');
 const smartNotifier = require('./smart-notifier');
+const appUpdater = require('./app-updater');
 
 /*
  * Single extension point for new GamesHub backend commands.
@@ -65,6 +66,9 @@ function registerCommands(ipcMain, previewHandlers, deps) {
     alertsMarkRead: () => smartNotifier.markAllRead(deps),
     alertsCheckNow: () => smartNotifier.checkAll(deps, { forceDriver: true }),
     alertsTest: () => smartNotifier.sendTest(deps),
+    appCheckUpdate: force => appUpdater.checkForUpdates(Boolean(force)),
+    appDownloadUpdate: () => appUpdater.downloadAndInstallWindows(deps),
+    appGetUpdateProgress: () => appUpdater.getUpdateProgress(),
     libMetaGet: () => {
       const lib = typeof deps.getCurrentLibrary === 'function' ? deps.getCurrentLibrary() : { games: [] };
       const meta = deps.store.getLibraryMeta();

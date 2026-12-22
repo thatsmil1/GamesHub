@@ -2,6 +2,56 @@
   const api = window.gameshub;
   const P = window.GH_PLATFORMS;
   const TAB_ORDER = ['library', 'store', 'social', 'wishlist', 'cockpit', 'system'];
+  const MOBILE_APP_VERSION = '0.6.0';
+  const GITHUB_RELEASES_API = 'https://api.github.com/repos/nicolomilonee/GamesHub/releases/latest';
+
+  function cmpVer(a, b) {
+    const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  }
+
+  async function checkMobileUpdate(force = false) {
+    try {
+      if (!force && st.appUpdate && Date.now() - (st.appUpdateCheckedAt || 0) < 30 * 60 * 1000) return st.appUpdate;
+      const r = await fetch(GITHUB_RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const rel = await r.json();
+      const latestVersion = String(rel.tag_name || '').replace(/^v/i, '').trim() || MOBILE_APP_VERSION;
+      const apk = (Array.isArray(rel.assets) ? rel.assets : []).find(x => x && /\.apk$/i.test(String(x.name || '')));
+      st.appUpdate = {
+        ok: true,
+        currentVersion: MOBILE_APP_VERSION,
+        latestVersion,
+        updateAvailable: cmpVer(latestVersion, MOBILE_APP_VERSION) > 0,
+        releaseName: String(rel.name || `v${latestVersion}`),
+        releaseUrl: String(rel.html_url || 'https://github.com/nicolomilonee/GamesHub/releases'),
+        publishedAt: rel.published_at || null,
+        notes: String(rel.body || '').trim(),
+        apkUrl: apk ? String(apk.browser_download_url || '') : '',
+        apkSizeMb: apk ? Math.round(((Number(apk.size) || 0) / (1024 * 1024)) * 10) / 10 : 0
+      };
+      st.appUpdateCheckedAt = Date.now();
+      return st.appUpdate;
+    } catch {
+      const fallback = await api.cmd('appCheckUpdate', force).catch(() => null);
+      if (fallback && fallback.ok) {
+        st.appUpdate = {
+          ...fallback,
+          currentVersion: MOBILE_APP_VERSION,
+          updateAvailable: cmpVer(fallback.latestVersion, MOBILE_APP_VERSION) > 0,
+          apkUrl: fallback.androidAsset ? fallback.androidAsset.downloadUrl : '',
+          apkSizeMb: fallback.androidAsset ? fallback.androidAsset.sizeMb : 0
+        };
+        st.appUpdateCheckedAt = Date.now();
+      }
+      return st.appUpdate;
+    }
+  }
 
   const st = {
     tab: 'library',
@@ -904,6 +954,42 @@
         ` : ''}
         ${needsSetup ? '' : `
           <div class="m-card p-4 space-y-3 text-sm">
+            ${(() => {
+              const u = st.appUpdate || {};
+              const formatNotes = raw => String(raw || 'Nessun dettaglio disponibile.')
+                .split(/\r?\n/)
+                .map(line => line.trim())
+                .filter(Boolean)
+                .map(line => {
+                  const safe = esc(line).replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white">$1</strong>');
+                  if (/^#{1,3}\s+/.test(line)) return `<div class="text-violet-200 font-black uppercase text-[11px] pt-1.5">${safe.replace(/^#{1,3}\s+/, '')}</div>`;
+                  if (/^[-*•]\s+/.test(line)) return `<div class="pl-2 text-white/80">• ${safe.replace(/^[-*•]\s+/, '')}</div>`;
+                  return `<div class="text-white/75">${safe}</div>`;
+                }).join('');
+              return `
+                <div class="flex items-center justify-between gap-2">
+                  <div class="font-black uppercase"><span class="gh-slash">///</span>Aggiornamenti App</div>
+                  <span class="px-2 py-0.5 rounded-lg bg-violet-950/75 border border-violet-400/35 font-mono text-xs text-violet-200">v${esc(MOBILE_APP_VERSION)}</span>
+                </div>
+                ${u.updateAvailable
+                  ? `<div class="rounded-xl p-3 bg-amber-950/60 border border-amber-400/60 text-xs font-mono text-amber-100 font-bold">Nuova versione disponibile: v${esc(u.latestVersion)}</div>`
+                  : (u.ok ? `<div class="text-xs font-mono text-emerald-300">App aggiornata all'ultima versione.</div>` : `<div class="text-xs font-mono m-sub">Controlla se ci sono novità o bug fix su GitHub.</div>`)}
+                <div class="flex flex-wrap gap-2">
+                  <button data-act="m-update-check" class="flex-1 min-h-[42px] px-3 rounded-xl border border-violet-400/35 bg-black/50 text-xs font-black uppercase text-white">Controlla Ora</button>
+                  ${u.notes ? `<button data-act="m-update-notes" class="flex-1 min-h-[42px] px-3 rounded-xl border border-violet-400/35 bg-black/50 text-xs font-black uppercase text-violet-200">${st.appUpdateNotesOpen ? 'Chiudi novità ▴' : 'Novità e bug fix ▾'}</button>` : ''}
+                </div>
+                ${u.updateAvailable && u.apkUrl
+                  ? `<a href="${esc(u.apkUrl)}" target="_blank" rel="noopener" class="block w-full text-center gh-btn-primary py-3 text-xs font-black uppercase no-underline">Scarica APK v${esc(u.latestVersion)}${u.apkSizeMb ? ` (${u.apkSizeMb} MB)` : ''} ↗</a>`
+                  : ''}
+                ${st.appUpdateNotesOpen && u.notes ? `
+                  <div class="rounded-xl p-3 bg-black/55 border border-violet-400/25 font-mono text-xs leading-relaxed space-y-1">
+                    ${formatNotes(u.notes)}
+                  </div>
+                ` : ''}
+              `;
+            })()}
+          </div>
+          <div class="m-card p-4 space-y-3 text-sm">
             <div class="font-black uppercase"><span class="gh-slash">///</span>Collega Android / iPhone</div>
             <div class="space-y-2.5 font-mono text-xs">
               <div class="rounded-xl p-3 bg-black/55 border border-emerald-400/50 space-y-1.5">
@@ -1313,6 +1399,16 @@
       st.connOkMsg = '';
       toast('Indirizzo PC rimosso');
       render();
+    } else if (act === 'm-update-check') {
+      toast('Controllo aggiornamenti...');
+      const u = await checkMobileUpdate(true);
+      if (u?.updateAvailable) { st.appUpdateNotesOpen = true; toast(`Nuova versione v${u.latestVersion}!`); }
+      else if (u?.ok) toast('App aggiornata!');
+      else toast('Impossibile controllare ora');
+      render();
+    } else if (act === 'm-update-notes') {
+      st.appUpdateNotesOpen = !st.appUpdateNotesOpen;
+      render();
     } else if (act === 'm-retry-sync') {
       toast('Riconnessione al PC...'); boot();
     } else if (act === 'm-sleep') {
@@ -1394,6 +1490,9 @@
     saveOfflineCache();
     render();
     syncSocialPoll();
+    checkMobileUpdate(false).then(u => {
+      if (u && st.tab === 'system') render();
+    }).catch(() => {});
   }
   boot();
 })();
