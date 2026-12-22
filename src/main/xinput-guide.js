@@ -35,10 +35,13 @@ class XInputGuideMonitor extends EventEmitter {
     this.dirHoldStart = {};
     this.dirLastEmit = {};
     this.lastBatteryPoll = 0;
+    this.cachedControllerName = '';
+    this.detectingControllerName = false;
     this.lastStatus = {
       available: false,
       connected: false,
       slot: null,
+      controllerName: '',
       batteryType: 'NONE',
       batteryLevel: null,
       batteryLabel: 'Nessun pad'
@@ -187,15 +190,21 @@ class XInputGuideMonitor extends EventEmitter {
     }
 
     if (firstConnected === null) {
+      this.cachedControllerName = '';
       this.lastStatus = {
         available: true,
         connected: false,
         slot: null,
+        controllerName: '',
         batteryType: 'NONE',
         batteryLevel: null,
         batteryLabel: 'Pad scollegato'
       };
       return this.lastStatus;
+    }
+
+    if (!this.cachedControllerName && !this.detectingControllerName) {
+      this._detectControllerNameAsync();
     }
 
     if (now - this.lastBatteryPoll < 3000 && this.lastStatus.connected && this.lastStatus.slot === firstConnected) {
@@ -228,11 +237,50 @@ class XInputGuideMonitor extends EventEmitter {
       available: true,
       connected: true,
       slot: firstConnected,
+      controllerName: this.cachedControllerName || 'Controller Xbox',
       batteryType,
       batteryLevel,
       batteryLabel
     };
     return this.lastStatus;
+  }
+
+  _detectControllerNameAsync() {
+    this.detectingControllerName = true;
+    try {
+      const { execFile } = require('child_process');
+      const ps = `
+        $devs = @(Get-PnpDevice -Class HIDClass,XboxComposite,Bluetooth -Status OK -ErrorAction SilentlyContinue);
+        $hit = $devs | Where-Object {
+          $_.FriendlyName -match 'DualSense|DualShock|Xbox Wireless Controller|Xbox.*Controller|8BitDo|Switch Pro|Steam Controller|Gamepad|Game Controller' -and
+          $_.FriendlyName -notmatch 'Synthetic|sistema|multiasse|AVRCP|Bluetooth LE'
+        } | Select-Object -First 1;
+        if ($hit) { [string]$hit.FriendlyName } else {
+          $idHit = $devs | Where-Object { $_.InstanceId -match 'VID_054C.*PID_(0CE6|0DF2|09CC|05C4)|VID_045E.*PID_(02FF|0B12|0B13|02EA|028E)|VID_2DC8|VID_057E.*PID_2009' } | Select-Object -First 1;
+          if ($idHit) {
+            $id = $idHit.InstanceId;
+            if ($id -match '0DF2') { 'DualSense Edge' }
+            elseif ($id -match '0CE6') { 'DualSense' }
+            elseif ($id -match '09CC|05C4') { 'DualShock 4' }
+            elseif ($id -match '2009') { 'Switch Pro Controller' }
+            elseif ($id -match '2DC8') { '8BitDo Controller' }
+            else { 'Xbox Controller' }
+          }
+        }
+      `;
+      execFile('powershell.exe', ['-NoProfile', '-Command', ps], { timeout: 4500, windowsHide: true }, (_err, stdout) => {
+        this.detectingControllerName = false;
+        const name = String(stdout || '').trim().split(/\r?\n/)[0].trim();
+        if (name) {
+          this.cachedControllerName = name.replace(/\s+Wireless\s+Controller$/i, '').trim() || name;
+          if (this.lastStatus && this.lastStatus.connected) {
+            this.lastStatus = { ...this.lastStatus, controllerName: this.cachedControllerName };
+          }
+        }
+      });
+    } catch {
+      this.detectingControllerName = false;
+    }
   }
 
   getStatus() {

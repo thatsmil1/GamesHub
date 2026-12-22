@@ -38,18 +38,9 @@
       </div>
 
       <div class="flex items-center gap-1.5 xl:gap-2 shrink-0 gh-no-drag">
-        <div id="topTelemetryPill" class="hidden lg:flex items-center gap-2 px-2.5 py-1.5 gh-cut-sm bg-violet-950/35 border border-violet-500/25 text-xs font-mono">
-          <span class="w-2 h-2 rotate-45 shrink-0" style="background: var(--gh-accent); box-shadow: 0 0 8px var(--gh-accent);"></span>
-          <span id="topGpuName" class="text-white font-bold whitespace-nowrap">GPU</span>
-          <span class="hidden 2xl:inline text-white/30">|</span>
-          <span id="topDisplayInfo" class="hidden 2xl:inline text-violet-200 whitespace-nowrap">--Hz</span>
-          <span class="text-white/30">|</span>
-          <span id="topCpuInfo" class="gh-accent-text font-bold whitespace-nowrap">CPU --%</span>
-        </div>
-
-        <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 gh-cut-sm bg-violet-950/30 border border-violet-500/20 text-xs font-mono text-white/80">
-          <span id="padDot" class="w-2 h-2 rounded-full bg-white/30"></span>
-          <span id="padLabel">Pad</span>
+        <div id="padBadge" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 gh-cut-sm bg-violet-950/30 border border-violet-500/25 text-xs font-mono text-white/75" title="Stato controller">
+          <span id="padIcon" class="font-black text-rose-400">✕</span>
+          <span id="padLabel" class="max-w-[160px] truncate">Pad</span>
         </div>
 
         <div id="liveClock" class="text-xs font-mono font-bold text-white/90 tabular-nums w-11 text-right">--:--</div>

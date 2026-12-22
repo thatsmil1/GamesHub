@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional release tag to attach APK (e.g. v0.5.0)'
+        description: 'Optional release tag to attach APK (e.g. v0.6.1)'
         required: false
         default: ''
 
@@ -18,6 +18,11 @@ jobs:
   android-apk:
     name: Build Android APK (Capacitor)
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,7 +46,7 @@ jobs:
         working-directory: mobile
         run: npm run sync:www
 
-      - name: Generate Android project & allow LAN HTTP
+      - name: Generate Android project, versioning & signing
         working-directory: mobile
         run: |
           if [ ! -d "android" ]; then npx cap add android; fi
@@ -55,7 +60,41 @@ jobs:
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png || true
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png || true
 
-      - name: Build Debug APK
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/gameshub-release.p12
+            echo "ANDROID_KEYSTORE_PATH=/tmp/gameshub-release.p12" >> "$GITHUB_ENV"
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const ver = (process.env.GITHUB_REF_NAME || "").replace(/^v/i, "") || pkg.version || "0.6.1";
+            const parts = ver.split(".").map(n => parseInt(n, 10) || 0);
+            const vCode = Math.max(1, (parts[0] * 10000) + (parts[1] * 100) + (parts[2] || 0));
+            const gradlePath = "android/app/build.gradle";
+            let g = fs.readFileSync(gradlePath, "utf8");
+            g = g.replace(/versionCode\s+\d+/, `versionCode ${vCode}`);
+            g = g.replace(/versionName\s+"[^"]+"/, `versionName "${ver}"`);
+            if (process.env.ANDROID_KEYSTORE_BASE64 && !g.includes("signingConfigs")) {
+              const signBlock = `
+    signingConfigs {
+        ghRelease {
+            storeFile file("/tmp/gameshub-release.p12")
+            storeType "PKCS12"
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+    buildTypes {`;
+              g = g.replace(/buildTypes\s*\{/, signBlock);
+              g = g.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, `$1\n            signingConfig signingConfigs.ghRelease`);
+            }
+            fs.writeFileSync(gradlePath, g, "utf8");
+            console.log(`Configured Android build: versionName=${ver} versionCode=${vCode} signed=${Boolean(process.env.ANDROID_KEYSTORE_BASE64)}`);
+          '
+
+      - name: Build APK
         working-directory: mobile/android
         run: |
           cat > /tmp/mirror-init.gradle << 'EOF'
@@ -82,10 +121,13 @@ jobs:
           }
           EOF
           chmod +x gradlew
-          ./gradlew assembleDebug --init-script /tmp/mirror-init.gradle --no-daemon
-
-      - name: Copy APK artifact
-        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk GamesHub-Companion-Android.apk
+          if [ -n "$ANDROID_KEYSTORE_PATH" ] && [ -f "$ANDROID_KEYSTORE_PATH" ]; then
+            ./gradlew assembleRelease --init-script /tmp/mirror-init.gradle --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../../GamesHub-Companion-Android.apk
+          else
+            ./gradlew assembleDebug --init-script /tmp/mirror-init.gradle --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../../GamesHub-Companion-Android.apk
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

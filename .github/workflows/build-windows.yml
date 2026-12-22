@@ -1,0 +1,69 @@
+name: Build Windows Installer EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag to attach Windows installer (e.g. v0.6.1)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    name: Build Windows NSIS Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download LibreHardwareMonitor libraries & compile C# bridges
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'bridge\bin' | Out-Null
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest' -Headers @{ 'User-Agent' = 'GamesHub-CI' }
+          $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+          if ($asset) {
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile 'lhm.zip'
+            Expand-Archive -Path 'lhm.zip' -DestinationPath 'bridge\bin' -Force
+            Remove-Item 'lhm.zip' -Force
+          }
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:exe /out:bridge\bin\GamesHubAudioHelper.exe bridge\GamesHubAudioHelper.cs
+          if (Test-Path 'bridge\bin\LibreHardwareMonitorLib.dll') {
+            & $csc /nologo /target:exe /reference:bridge\bin\LibreHardwareMonitorLib.dll /out:bridge\bin\GamesHubSensorBridge.exe bridge\GamesHubSensorBridge.cs
+            @'
+<?xml version="1.0" encoding="utf-8" ?>
+<configuration>
+  <startup>
+    <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.7.2" />
+  </startup>
+</configuration>
+'@ | Set-Content -Path 'bridge\bin\GamesHubSensorBridge.exe.config' -Encoding UTF8
+          }
+
+      - name: Build CSS & NSIS Windows Installer
+        run: npm run build:win
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GamesHub-Windows-Setup
+          path: dist/GamesHub Setup *.exe
+
+      - name: Attach Windows EXE to GitHub Release (optional)
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: dist/GamesHub Setup *.exe

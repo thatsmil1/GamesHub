@@ -2,7 +2,7 @@
   const api = window.gameshub;
   const P = window.GH_PLATFORMS;
   const TAB_ORDER = ['library', 'store', 'social', 'wishlist', 'cockpit', 'system'];
-  const MOBILE_APP_VERSION = '0.6.0';
+  const MOBILE_APP_VERSION = '0.6.1';
   const GITHUB_RELEASES_API = 'https://api.github.com/repos/nicolomilonee/GamesHub/releases/latest';
 
   function cmpVer(a, b) {
@@ -233,16 +233,31 @@
     if (st.chartCtrl) { try { st.chartCtrl.destroy(); } catch {} st.chartCtrl = null; }
   }
 
+  function updatePadHeader(pad) {
+    const box = document.getElementById('mTopPad');
+    const ic = document.getElementById('mTopPadIcon');
+    const lbl = document.getElementById('mTopPadLbl');
+    if (!box || !ic || !lbl) return;
+    if (pad && pad.connected) {
+      box.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/65 border border-emerald-400/55 text-xs font-mono text-emerald-100 max-w-[175px]';
+      ic.textContent = '✓';
+      ic.className = 'font-black text-emerald-400 shrink-0';
+      lbl.textContent = pad.controllerName || pad.batteryLabel || 'Controller';
+    } else {
+      box.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-950/60 border border-violet-400/25 text-xs font-mono text-white/65 max-w-[175px]';
+      ic.textContent = '✕';
+      ic.className = 'font-black text-rose-400 shrink-0';
+      lbl.textContent = 'Pad';
+    }
+  }
+
   function updateHeader() {
     const idx = Math.max(0, TAB_ORDER.indexOf(st.tab));
     if (tabIndEl) tabIndEl.style.transform = `translate3d(${idx * 100}%, 0, 0)`;
     document.querySelectorAll('.m-nav-btn').forEach(b => {
       b.classList.toggle('is-active', b.dataset.mtab === st.tab);
     });
-    if (st.telemetry?.gpu) {
-      const tEl = document.getElementById('mTopTemp');
-      if (tEl) tEl.textContent = `${st.telemetry.gpu.tempEdgeC ?? '--'}°C`;
-    }
+    updatePadHeader(st.telemetry && st.telemetry.pad);
     if (st.companion?.httpsTailscaleUrl || st.companion?.tailscaleUrl) {
       const dEl = document.getElementById('mDeskUrl');
       if (dEl) dEl.textContent = st.companion.httpsTailscaleUrl || st.companion.tailscaleUrl;
@@ -256,7 +271,7 @@
     const gpu = t.gpu || {};
     const cpu = t.cpu || {};
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('mTopTemp', `${gpu.tempEdgeC ?? '--'}°C`);
+    updatePadHeader(t.pad);
     set('mGpuTemp', `${gpu.tempEdgeC ?? '--'}°C`);
     set('mGpuSub', `${gpu.usagePct ?? 0}% · ${gpu.tbpW ?? '--'}W`);
     set('mCpuTemp', cpu.tempC !== null && cpu.tempC !== undefined ? `${Math.round(cpu.tempC)}°C` : '--°C');

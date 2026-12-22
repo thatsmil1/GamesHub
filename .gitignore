@@ -6,6 +6,8 @@ dist/
 *.bak
 *.pfx
 *.p12
+*.jks
+*.keystore
 .DS_Store
 Thumbs.db
 bridge/bin/

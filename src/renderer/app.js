@@ -196,17 +196,26 @@
     });
 
     if (state.telemetry) {
-      const t = state.telemetry;
-      const shortGpu = String(t.gpuName || 'GPU').replace(/^AMD\s+Radeon\s+/i, '');
-      document.getElementById('topGpuName').textContent = shortGpu;
-      const res = t.display && t.display.height >= 2000 ? '4K' : `${t.display?.height || 1080}p`;
-      document.getElementById('topDisplayInfo').textContent = `${res} ${t.display?.refreshRate || 160}Hz`;
-      document.getElementById('topCpuInfo').textContent = `CPU ${t.cpuUsage ?? 0}%`;
-
-      const pad = t.pad || {};
-      const dot = document.getElementById('padDot');
-      dot.className = `w-2 h-2 rounded-full ${pad.connected ? 'bg-emerald-400' : 'bg-white/25'}`;
-      document.getElementById('padLabel').textContent = pad.connected ? (pad.batteryLabel || 'Pad OK') : 'Pad';
+      const pad = state.telemetry.pad || {};
+      const badge = document.getElementById('padBadge');
+      const icon = document.getElementById('padIcon');
+      const lbl = document.getElementById('padLabel');
+      if (badge && icon && lbl) {
+        if (pad.connected) {
+          const name = pad.controllerName || pad.batteryLabel || 'Controller';
+          badge.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 gh-cut-sm bg-emerald-950/45 border border-emerald-400/55 text-xs font-mono text-emerald-100';
+          badge.title = `${name} collegato${pad.batteryLabel ? ' (' + pad.batteryLabel + ')' : ''}`;
+          icon.textContent = '✓';
+          icon.className = 'font-black text-emerald-400';
+          lbl.textContent = name;
+        } else {
+          badge.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 gh-cut-sm bg-violet-950/30 border border-violet-500/25 text-xs font-mono text-white/60';
+          badge.title = 'Nessun controller collegato';
+          icon.textContent = '✕';
+          icon.className = 'font-black text-rose-400';
+          lbl.textContent = 'Pad';
+        }
+      }
     }
     const updBadge = document.getElementById('topUpdateBadge');
     if (updBadge) {
