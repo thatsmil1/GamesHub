@@ -3,9 +3,7 @@ window.GH_ONBOARDING = (function () {
   let open = false;
   let lastCtx = null;
 
-  function esc(s) {
-    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
+  const esc = window.GH_ESC || (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
   function ensureModal() {
     let el = document.getElementById('ghOnboardingModal');

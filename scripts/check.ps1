@@ -1,5 +1,7 @@
 param([switch]$Css)
 
+$PSNativeCommandUseErrorActionPreference = $false
+$ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 

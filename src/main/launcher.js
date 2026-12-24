@@ -2,6 +2,20 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { shell } = require('electron');
+const logger = require('./logger');
+
+const ALLOWED_LAUNCH_URI_RE = /^(https?:\/\/|steam:\/\/|discord:\/\/|xbox:\/\/|ms-xbox-app:\/\/|ms-windows-store:\/\/|com\.epicgames\.launcher:\/\/|goggalaxy:\/\/|uplay:\/\/|origin2:\/\/|battlenet:\/\/|amazon-games:\/\/)/i;
+
+function isAllowedLaunchUri(uri) {
+  return typeof uri === 'string' && ALLOWED_LAUNCH_URI_RE.test(uri.trim());
+}
+
+function isAllowedExePath(exePath) {
+  if (typeof exePath !== 'string' || !exePath.trim() || exePath.includes('\0')) return false;
+  const resolved = path.resolve(exePath);
+  if (path.extname(resolved).toLowerCase() !== '.exe') return false;
+  return fs.existsSync(resolved);
+}
 
 let activeSession = null;
 let watchTimer = null;
@@ -55,13 +69,16 @@ async function launchGame(game, store, onSessionEnd) {
   const spec = game.launch;
   try {
     if (spec.type === 'steam') {
-      if (spec.steamExe && fs.existsSync(spec.steamExe)) {
+      if (spec.steamExe && isAllowedExePath(spec.steamExe)) {
         const child = spawn(spec.steamExe, ['-silent', '-applaunch', String(spec.appid)], {
           detached: true,
           stdio: 'ignore'
         });
         child.unref();
       } else {
+        if (!isAllowedLaunchUri(spec.uri)) {
+          return { ok: false, error: 'URI Steam non consentito.' };
+        }
         await shell.openExternal(spec.uri);
       }
 
@@ -84,6 +101,10 @@ async function launchGame(game, store, onSessionEnd) {
         }
       }, 2500);
     } else if (spec.type === 'uri') {
+      if (!isAllowedLaunchUri(spec.uri)) {
+        logger.warn('launcher', `Tentativo di avvio URI non consentito: ${String(spec.uri || '').slice(0, 64)}`);
+        return { ok: false, error: 'URI di avvio non consentito.' };
+      }
       await shell.openExternal(spec.uri);
     } else if (spec.type === 'aumid') {
       if (!spec.aumid) return { ok: false, error: 'AppID Xbox non trovato.' };
@@ -119,8 +140,9 @@ async function launchGame(game, store, onSessionEnd) {
       });
       child.unref();
     } else if (spec.type === 'exe') {
-      if (!spec.exe || !fs.existsSync(spec.exe)) {
-        return { ok: false, error: 'File eseguibile non trovato sul disco.' };
+      if (!spec.exe || !isAllowedExePath(spec.exe)) {
+        logger.warn('launcher', `Eseguibile non valido o non trovato: ${String(spec.exe || '').slice(0, 120)}`);
+        return { ok: false, error: 'File eseguibile non valido (.exe richiesto) o non trovato sul disco.' };
       }
       const child = spawn(spec.exe, Array.isArray(spec.args) ? spec.args : [], {
         cwd: spec.cwd && fs.existsSync(spec.cwd) ? spec.cwd : path.dirname(spec.exe),
@@ -148,6 +170,7 @@ async function launchGame(game, store, onSessionEnd) {
     };
     return { ok: true, activeGame: getActiveGame() };
   } catch (err) {
+    logger.error('launcher', `Errore avvio gioco ${game.id || game.title}`, err);
     return { ok: false, error: err.message };
   }
 }
@@ -156,5 +179,7 @@ module.exports = {
   launchGame,
   getActiveGame,
   clearActiveGame,
-  stopWatcher
+  stopWatcher,
+  isAllowedLaunchUri,
+  isAllowedExePath
 };

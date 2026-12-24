@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const logger = require('./logger');
+const secrets = require('./secrets');
 
 const REDIRECT_URI = 'http://127.0.0.1:8430/api/spotify/callback';
 const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing';
@@ -18,16 +20,42 @@ function readAuth(store) {
   try {
     const p = getAuthPath(store);
     if (!fs.existsSync(p)) return {};
-    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
+    const raw = store && typeof store.readJson === 'function'
+      ? store.readJson(p, {})
+      : JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!raw || typeof raw !== 'object') return {};
+    let migrated = false;
+    const out = { ...raw };
+    for (const field of ['accessToken', 'refreshToken']) {
+      if (typeof out[field] === 'string' && out[field]) {
+        if (secrets.needsMigration(out[field])) migrated = true;
+        out[field] = secrets.decryptSecret(out[field]);
+      }
+    }
+    if (migrated) {
+      logger.info('secrets', 'Migrazione trasparente token Spotify verso safeStorage');
+      writeAuth(store, out);
+    }
+    return out;
+  } catch (err) {
+    logger.warn('spotify', 'Errore lettura spotify-auth.json', err);
     return {};
   }
 }
 
 function writeAuth(store, data) {
   store.ensureDirs();
-  fs.writeFileSync(getAuthPath(store), JSON.stringify(data, null, 2), 'utf8');
+  const toPersist = { ...(data || {}) };
+  for (const field of ['accessToken', 'refreshToken']) {
+    if (typeof toPersist[field] === 'string' && toPersist[field]) {
+      toPersist[field] = secrets.encryptSecret(toPersist[field]);
+    }
+  }
+  if (store && typeof store.writeJson === 'function') {
+    store.writeJson(getAuthPath(store), toPersist);
+  } else {
+    fs.writeFileSync(getAuthPath(store), JSON.stringify(toPersist, null, 2), 'utf8');
+  }
   return data;
 }
 

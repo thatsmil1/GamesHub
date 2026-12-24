@@ -30,20 +30,19 @@
       hwProfile: 'Turbo',
       uiSounds: true,
       casaHubLightSync: false,
+      companionLanEnabled: false,
       hudMode: 'off',
       hudPosition: 'top-left',
       gameBarStatus: { replacedByGamesHub: true }
     },
+    companionInfo: null,
+    companionQrMode: 'lan',
     telemetry: null,
     gpu3D: null,
     driverInfo: null,
     gameProfiles: {},
     libMeta: { tags: {}, customCovers: {}, saveDirs: {}, backups: {}, allowedTags: ['Preferiti', 'Da finire', 'In corso', 'Completati', 'Co-op', '4K Showcase'], diary: { totalHours: 0, weekHours: 0, totalSessions: 0, topGames: [], recentSessions: [] } },
     hudState: { mode: 'off', position: 'top-left' },
-    alertsState: { settings: { enabled: true, epicFreebies: true, wishlistDrops: true, driverUpdates: true, telegramConfigured: false, telegramChatId: '' }, items: [], unreadCount: 0, lastCheckAt: null },
-    tgTokenDraft: '',
-    tgChatDraft: '',
-    tgGuideOpen: false,
     appUpdate: null,
     appUpdateNotesOpen: false,
     appUpdatePoll: null,
@@ -72,6 +71,89 @@
     scrollBehavior: 'auto'
   });
 
+  // Library toolbar + filter chips (reachable between the "recent" strip and the grid)
+  const libToolsNav = window.GH_SPATIAL_NAV.createNavigator({
+    getContainer: () => document.getElementById('libTools'),
+    rowTolerance: 14,
+    scrollBehavior: 'smooth',
+    wrapVertical: false,
+    wrapHorizontal: false
+  });
+
+  // ---- Input mode: D-Pad (focus only) vs mouse (hover) -------------------
+  // While the D-Pad drives the UI the body carries .gh-pad-mode and CSS drops
+  // :hover effects, so only the D-Pad focus is highlighted. A real mouse move
+  // (not the synthetic mousemove Chromium fires after a scroll under a still
+  // pointer) or a click/wheel switches hover back on.
+  let padModeActive = false;
+  let mouseAnchorX = null;
+  let mouseAnchorY = null;
+  function setPadMode(on) {
+    if (on === padModeActive) return;
+    padModeActive = on;
+    document.body.classList.toggle('gh-pad-mode', on);
+  }
+  document.addEventListener('mousemove', e => {
+    if (!e.isTrusted) return;
+    if (!padModeActive || mouseAnchorX === null) {
+      mouseAnchorX = e.clientX;
+      mouseAnchorY = e.clientY;
+      return;
+    }
+    const dist = Math.hypot(e.clientX - mouseAnchorX, e.clientY - mouseAnchorY);
+    if (dist >= 4) {
+      mouseAnchorX = e.clientX;
+      mouseAnchorY = e.clientY;
+      setPadMode(false);
+    }
+  }, { passive: true });
+  ['mousedown', 'wheel'].forEach(evName => {
+    document.addEventListener(evName, e => {
+      if (!e.isTrusted) return;
+      if (typeof e.clientX === 'number') { mouseAnchorX = e.clientX; mouseAnchorY = e.clientY; }
+      setPadMode(false);
+    }, { passive: true });
+  });
+
+  // ---- Side rail (Overlay button lives outside #screenRoot) --------------
+  let railFocused = false;
+  let railPrevLibZone = 'hero';
+  function isLibraryGridView() { return state.activeTab === 'library' && !state.showGameDetail; }
+  function railButtonEl() { return document.getElementById('openOverlayBtn'); }
+  function applyRailFocus() {
+    document.querySelectorAll('.gh-pad-focus, .gh-kbd-focus').forEach(el => el.classList.remove('gh-pad-focus', 'gh-kbd-focus'));
+    const b = railButtonEl();
+    if (b) b.classList.add('gh-pad-focus');
+  }
+  function enterRail() {
+    if (railFocused) return;
+    railFocused = true;
+    if (isLibraryGridView()) {
+      railPrevLibZone = state.libZone;
+      state.libZone = 'rail';
+      render();
+    } else {
+      applyRailFocus();
+    }
+  }
+  function resetRail() {
+    if (!railFocused) return;
+    railFocused = false;
+    if (state.libZone === 'rail') state.libZone = railPrevLibZone || 'hero';
+    const b = railButtonEl();
+    if (b) b.classList.remove('gh-pad-focus');
+  }
+  function leaveRail() {
+    if (!railFocused) return;
+    resetRail();
+    if (isLibraryGridView()) render();
+    else screenNav.syncFocus(null, { scroll: false });
+  }
+  function handleRailAction(action) {
+    if (action === 'a') { window.gameshub.toggleOverlay(true); return; }
+    if (action === 'right' || action === 'down' || action === 'up' || action === 'b') leaveRail();
+  }
+
   window.GH_TABS = window.GH_TABS || {};
 
   function getTabContext() {
@@ -88,6 +170,7 @@
 
   function navigateToView(tab, opts = {}) {
     if (tab !== state.activeTab) uiSnd('tab');
+    resetRail();
     state.activeTab = tab;
     state.showGameDetail = Boolean(opts.showDetail);
     if (opts.detailGameId !== undefined) state.detailGameId = opts.detailGameId;
@@ -136,6 +219,15 @@
     return list.includes(gameId);
   }
 
+  function getVisibleGames() {
+    return state.showHiddenGames ? state.games : state.games.filter(g => !isGameHidden(g.id));
+  }
+
+  function getHeroGame() {
+    const v = getVisibleGames();
+    return v.find(g => g.id === state.selectedGameId) || v[0] || getGame(state.selectedGameId);
+  }
+
   function getFilteredGames() {
     const allowedTags = (state.libMeta && state.libMeta.allowedTags) || ['Preferiti', 'Da finire', 'In corso', 'Completati', 'Co-op', '4K Showcase'];
     return state.games.filter(g => {
@@ -176,11 +268,9 @@
     window.__ghToastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
-  function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[m]));
-  }
+  const escapeHtml = window.GH_ESC || (str => String(str ?? '').replace(/[&<>"']/g, m => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m])));
 
   function coverMediaHtml(game, type) {
     const url = type === 'poster' ? game.posterUrl : (game.heroUrl || game.posterUrl);
@@ -267,9 +357,9 @@
   }
 
   function renderLibrary() {
-    const visibleGames = state.showHiddenGames ? state.games : state.games.filter(g => !isGameHidden(g.id));
+    const visibleGames = getVisibleGames();
     const hiddenCount = state.games.filter(g => isGameHidden(g.id)).length;
-    const hero = (visibleGames.find(g => g.id === state.selectedGameId) || visibleGames[0] || getGame(state.selectedGameId));
+    const hero = getHeroGame();
     if (hero) applyDynamicTheme(hero);
 
     const recent = visibleGames.slice(0, 4);
@@ -359,13 +449,14 @@
 
         <!-- ARSENALE LIBRERIA -->
         <section class="space-y-3.5">
+          <div id="libTools" class="space-y-3.5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 class="text-sm font-black uppercase tracking-wider text-white"><span class="gh-slash">///</span>Arsenale Libreria <span class="text-violet-300/55 font-mono">[${filtered.length}]</span></h2>
             <div class="flex items-center gap-2">
               <input id="librarySearchInput" type="text" value="${escapeHtml(state.libraryQuery)}" placeholder="Cerca titolo..." class="w-full sm:w-52 px-3 py-1.5 gh-cut-sm bg-violet-950/25 border border-violet-500/25 text-xs font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-violet-400" />
               <button data-action="open-diary" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer text-amber-200" title="Diario del Gamer">Diario</button>
               ${hiddenCount > 0 ? `<button data-action="toggle-hidden-games" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer ${state.showHiddenGames ? 'border-amber-400/70 bg-amber-950/50 text-amber-200' : 'text-white/70'}" title="Mostra o nascondi giochi nascosti">${state.showHiddenGames ? 'Nascondi (' + hiddenCount + ')' : 'Mostra nascosti (' + hiddenCount + ')'}</button>` : ''}
-              <button data-action="open-add" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer">+ .exe</button>
+              <button data-action="open-add" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer" title="Aggiungi un eseguibile (.exe) manuale alla libreria">+ .exe</button>
               <button data-action="rescan" class="gh-btn-tactical px-3 py-1.5 text-xs font-black uppercase whitespace-nowrap cursor-pointer" title="Riscansiona piattaforme">↻</button>
             </div>
           </div>
@@ -377,6 +468,7 @@
               const lbl = f === 'Nascosti' ? `Nascosti (${hiddenCount})` : f;
               return `<button data-action="lib-filter" data-filter="${f}" class="gh-cut-sm px-3 py-1.5 text-xs font-black uppercase border whitespace-nowrap cursor-pointer ${active ? 'border-violet-400/80 bg-violet-500/25 text-white' : 'border-violet-500/18 bg-violet-950/25 text-white/60 hover:text-white'}">${lbl}</button>`;
             }).join('')}
+          </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 py-2 px-1">
@@ -871,6 +963,87 @@
 
         <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
           ${(() => {
+            const ci = state.companionInfo || {};
+            const lanOn = Boolean(s.companionLanEnabled);
+            const hasLan = Boolean(ci.lanUrl);
+            const hasTs = Boolean(ci.httpsTailscaleUrl);
+            const qrMode = (state.companionQrMode === 'tailscale' && hasTs) ? 'tailscale' : (hasLan ? 'lan' : (hasTs ? 'tailscale' : 'local'));
+            const activePairUrl = qrMode === 'tailscale' ? ci.httpsTailscaleUrl : (qrMode === 'lan' ? ci.lanUrl : (ci.localUrl || ''));
+            const activeBaseUrl = activePairUrl ? activePairUrl.split('?')[0].replace(/\/mobile\.html$/i, '') : '';
+            const bindOk = lanOn && ci.running && ci.listenHost === '0.0.0.0';
+            let qrSvg = '';
+            if (lanOn && activePairUrl && window.GH_QR && typeof window.GH_QR.toSvg === 'function') {
+              try { qrSvg = window.GH_QR.toSvg(activePairUrl, { size: 176, margin: 3 }); } catch { qrSvg = ''; }
+            }
+            return `
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Companion LAN &amp; Pairing</div>
+                    <span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${bindOk ? 'bg-emerald-950/70 border-emerald-400/55 text-emerald-200' : (lanOn ? 'bg-amber-950/70 border-amber-400/55 text-amber-200' : 'bg-white/5 border-white/15 text-white/55')}">
+                      ${bindOk ? `IN ASCOLTO ${escapeHtml(ci.listenHost)}:${ci.port || 8430}` : (lanOn ? 'AVVIO / VERIFICA BIND' : `SOLO PC (127.0.0.1:${ci.port || 8430})`)}
+                    </span>
+                    ${lanOn && ci.firewallOk === true ? `<span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold border bg-emerald-950/60 border-emerald-400/45 text-emerald-300">FIREWALL TCP ${ci.port || 8430} OK</span>` : ''}
+                    ${lanOn && ci.firewallOk === false ? `<span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold border bg-amber-950/70 border-amber-400/60 text-amber-200">FIREWALL DA APRIRE</span>` : ''}
+                  </div>
+                  <div class="text-white/60 font-mono mt-0.5">Accesso da smartphone protetto da token (32 byte), allowlist remota e CORS ristretto alla sola app nativa. Dopo un cambio token dovrai riaccoppiare il telefono.</div>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button data-action="toggle-companion-lan" class="gh-cut-sm px-4 py-2 border font-black uppercase cursor-pointer ${lanOn ? 'border-emerald-400/70 bg-emerald-950/55 text-emerald-200' : 'border-violet-500/20 bg-violet-950/30 text-white/65'}">
+                    LAN: ${lanOn ? 'ON' : 'OFF'}
+                  </button>
+                  <button data-action="companion-regen-token" class="gh-btn-tactical px-3 py-2 font-black uppercase cursor-pointer">Rigenera token</button>
+                </div>
+              </div>
+              ${ci.listenError ? `<div class="gh-cut-sm p-2.5 bg-rose-950/65 border border-rose-400/55 text-rose-100 font-mono text-[11px]">${escapeHtml(ci.listenError)}</div>` : ''}
+              ${lanOn && ci.firewallOk === false ? `
+                <div class="gh-cut-sm p-3 bg-amber-950/45 border border-amber-400/50 space-y-2 font-mono text-[11px] text-amber-100">
+                  <div><strong>Firewall Windows:</strong> nessuna regola in ingresso trovata per TCP ${ci.port || 8430}. Senza questa regola il telefono sulla stessa Wi-Fi non riesce a raggiungere il PC.</div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button data-action="companion-ensure-fw" class="gh-btn-primary px-3 py-1.5 text-[10px] uppercase cursor-pointer">Apri porta Firewall (Admin)</button>
+                    ${ci.firewallCmd ? `<button data-action="companion-copy-fw" data-cmd="${escapeHtml(ci.firewallCmd)}" class="gh-btn-tactical px-3 py-1.5 text-[10px] uppercase cursor-pointer">Copia comando manuale</button>` : ''}
+                  </div>
+                </div>
+              ` : ''}
+              ${lanOn && activePairUrl ? `
+                <div class="gh-cut-md p-4 bg-black/45 border border-violet-500/25 flex flex-col md:flex-row items-center md:items-start gap-4">
+                  ${qrSvg ? `
+                    <div class="shrink-0 flex flex-col items-center gap-1.5">
+                      <div class="p-2 rounded-lg bg-white border-2 border-violet-400/60 shadow-lg">${qrSvg}</div>
+                      <span class="text-[10px] font-mono text-white/55 uppercase">QR offline · ${qrMode === 'tailscale' ? 'Tailscale' : 'Wi-Fi Casa'}</span>
+                    </div>
+                  ` : ''}
+                  <div class="flex-1 min-w-0 w-full space-y-2.5 font-mono text-[11px]">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="text-white/75 font-bold uppercase text-[10px]">Scansiona il QR dal telefono o copia link/token</span>
+                      ${hasLan && hasTs ? `
+                        <div class="flex gap-1.5">
+                          <button data-action="companion-qr-mode" data-mode="lan" class="gh-cut-sm px-2.5 py-1 border text-[10px] font-black uppercase cursor-pointer ${qrMode === 'lan' ? 'border-sky-400 bg-sky-950/60 text-sky-200' : 'border-violet-500/25 bg-black/40 text-white/60'}">Wi-Fi Casa</button>
+                          <button data-action="companion-qr-mode" data-mode="tailscale" class="gh-cut-sm px-2.5 py-1 border text-[10px] font-black uppercase cursor-pointer ${qrMode === 'tailscale' ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200' : 'border-violet-500/25 bg-black/40 text-white/60'}">Tailscale</button>
+                        </div>
+                      ` : ''}
+                    </div>
+                    <div class="gh-cut-sm px-3 py-2 bg-violet-950/30 border border-violet-500/20 text-violet-200 break-all">
+                      <span class="text-white/50">Indirizzo:</span> <strong>${escapeHtml(activeBaseUrl)}</strong>
+                      <span class="text-white/45 ml-2">(token incluso nel QR e nel link)</span>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      ${hasLan ? `<button data-action="companion-copy-pair" data-url="${escapeHtml(ci.lanUrl)}" class="${qrMode === 'lan' ? 'gh-btn-primary' : 'gh-btn-tactical'} px-3 py-1.5 text-[10px] font-black uppercase cursor-pointer">Copia link Wi-Fi</button>` : ''}
+                      ${hasTs ? `<button data-action="companion-copy-pair" data-url="${escapeHtml(ci.httpsTailscaleUrl)}" class="${qrMode === 'tailscale' ? 'gh-btn-primary' : 'gh-btn-tactical'} px-3 py-1.5 text-[10px] font-black uppercase cursor-pointer">Copia link Tailscale</button>` : ''}
+                      ${ci.token ? `<button data-action="companion-copy-token" data-token="${escapeHtml(ci.token)}" class="gh-btn-tactical px-3 py-1.5 text-[10px] font-black uppercase cursor-pointer">Copia solo token</button>` : ''}
+                    </div>
+                    <div class="text-[10px] text-white/50 leading-relaxed">
+                      Inquadra il QR con la fotocamera del telefono (apre la PWA già autenticata) oppure premi <strong>Scansiona QR</strong> dentro l'app Android GamesHub.
+                    </div>
+                  </div>
+                </div>
+              ` : `<div class="text-[11px] font-mono text-white/50">Attualmente in ascolto solo su questo PC (127.0.0.1:${ci.port || 8430}). Attiva <strong>LAN: ON</strong> per mostrare il QR di pairing e collegare il telefono.</div>`}
+            `;
+          })()}
+        </div>
+
+        <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
+          ${(() => {
             const u = state.appUpdate || {};
             const dl = u.download || { state: 'idle', pct: 0, downloadedMb: 0, totalMb: 0 };
             const isDl = dl.state === 'downloading' || dl.state === 'launching';
@@ -892,7 +1065,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
                   <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Aggiornamenti GamesHub</div>
-                  <span class="px-2 py-0.5 rounded bg-violet-950/70 border border-violet-400/35 text-violet-200 font-mono text-[10px] font-bold">v${escapeHtml(u.currentVersion || '0.6.0')}</span>
+                  <span class="px-2 py-0.5 rounded bg-violet-950/70 border border-violet-400/35 text-violet-200 font-mono text-[10px] font-bold">v${escapeHtml(u.currentVersion || '0.7.0')}</span>
                   ${u.updateAvailable
                     ? `<span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-400/70 text-amber-200 font-mono text-[10px] font-bold animate-pulse">Nuova versione disponibile: v${escapeHtml(u.latestVersion)}</span>`
                     : (u.ok ? `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-400/50 text-emerald-300 font-mono text-[10px] font-bold">Aggiornato</span>` : '')}
@@ -928,59 +1101,6 @@
         </div>
 
         <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
-          ${(() => {
-            const al = state.alertsState || { settings: {}, items: [], unreadCount: 0 };
-            const as = al.settings || {};
-            const aBtn = (key, lbl, val) => `<button data-action="alert-toggle" data-key="${key}" data-val="${val ? '0' : '1'}" class="gh-cut-sm px-3 py-1.5 border font-black uppercase cursor-pointer ${val ? 'border-emerald-400/70 bg-emerald-950/55 text-emerald-200' : 'border-violet-500/20 bg-violet-950/30 text-white/60'}">${lbl}: ${val ? 'ON' : 'OFF'}</button>`;
-            return `
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Notifiche Smart ${al.unreadCount ? `<span class="ml-1 px-2 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200 font-mono text-[10px]">${al.unreadCount}</span>` : ''}</div>
-                <div class="flex gap-1.5">
-                  <button data-action="alert-check" class="gh-btn-tactical px-3 py-1.5 font-black uppercase cursor-pointer">Controlla Ora</button>
-                  <button data-action="alert-test" class="gh-btn-primary px-3 py-1.5 text-[11px] cursor-pointer">Test Notifica</button>
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                ${aBtn('enabled', 'Attive', as.enabled !== false)}
-                ${aBtn('epicFreebies', 'Epic Gratis', as.epicFreebies !== false)}
-                ${aBtn('wishlistDrops', 'Ribassi Wishlist', as.wishlistDrops !== false)}
-                ${aBtn('driverUpdates', 'Driver AMD', as.driverUpdates !== false)}
-              </div>
-              <div class="pt-2 border-t border-violet-500/15 space-y-2">
-                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                  <span class="text-white/60">Telegram Bot opzionale (per ricevere gli avvisi anche sul telefono): <strong class="${as.telegramConfigured ? 'text-emerald-300' : 'text-white/45'}">${as.telegramConfigured ? 'ATTIVO (' + escapeHtml(as.telegramChatId) + ')' : 'NON CONFIG.'}</strong></span>
-                  <button data-action="alert-toggle-tg-guide" class="text-violet-300 underline font-bold cursor-pointer">${state.tgGuideOpen ? 'Chiudi guida' : 'Come creare il Bot?'}</button>
-                </div>
-                ${state.tgGuideOpen ? `
-                  <div class="gh-cut-sm p-3 bg-violet-950/30 border border-violet-400/30 space-y-1.5 font-mono text-[11px] text-white/80">
-                    <div>1. Apri Telegram, cerca <strong>@BotFather</strong> e invia <code>/newbot</code>: scegli un nome e copia il <strong>Bot Token</strong>.</div>
-                    <div>2. Apri la chat del tuo nuovo bot e premi <strong>Avvia</strong>.</div>
-                    <div>3. Cerca <strong>@userinfobot</strong> su Telegram e premi Avvia: copia il numero <strong>Id</strong> (il tuo <strong>Chat ID</strong>).</div>
-                    <div>4. Incolla entrambi i campi qui sotto, premi <strong>Salva Bot</strong> e poi <strong>Test Notifica</strong>.</div>
-                    <button data-action="open-url" data-url="https://t.me/BotFather" class="mt-1 gh-btn-tactical px-2.5 py-1 text-[10px] font-black uppercase cursor-pointer">Apri @BotFather ↗</button>
-                  </div>
-                ` : ''}
-                <div class="flex flex-wrap gap-2">
-                  <input id="tgTokenInput" type="password" value="${escapeHtml(state.tgTokenDraft)}" placeholder="Bot Token (opzionale)" class="flex-1 min-w-[160px] px-3 py-1.5 gh-cut-sm bg-black/45 border border-violet-500/25 font-mono text-white" />
-                  <input id="tgChatInput" type="text" value="${escapeHtml(state.tgChatDraft)}" placeholder="Chat ID" class="w-36 px-3 py-1.5 gh-cut-sm bg-black/45 border border-violet-500/25 font-mono text-white" />
-                  <button data-action="alert-save-tg" class="gh-btn-tactical px-3 py-1.5 font-black uppercase cursor-pointer">Salva Bot</button>
-                  ${as.telegramConfigured ? `<button data-action="alert-clear-tg" class="gh-cut-sm px-2.5 py-1.5 border border-rose-400/50 bg-rose-950/50 text-rose-200 font-black cursor-pointer">✕</button>` : ''}
-                </div>
-              </div>
-              ${(al.items || []).length ? `
-                <div class="space-y-1.5 pt-2 border-t border-violet-500/15">
-                  <div class="flex items-center justify-between text-[10px] font-mono text-white/55">
-                    <span>ULTIMI AVVISI</span>
-                    ${al.unreadCount ? `<button data-action="alert-read" class="text-violet-300 underline cursor-pointer">Segna letti</button>` : ''}
-                  </div>
-                  ${al.items.slice(0, 4).map(it => `<div class="gh-cut-sm px-3 py-2 bg-black/40 border border-violet-500/15 flex justify-between gap-2 font-mono text-[11px]"><span class="truncate"><strong class="text-white">${escapeHtml(it.title)}</strong> — <span class="text-white/65">${escapeHtml(it.body)}</span></span><span class="text-white/40 shrink-0">${new Date(it.at).toLocaleDateString('it-IT')}</span></div>`).join('')}
-                </div>
-              ` : ''}
-            `;
-          })()}
-        </div>
-
-        <div class="gh-panel gh-cut-md gh-corners p-5 space-y-3 text-xs">
           <div class="flex items-center justify-between">
             <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Piattaforme Rilevate</div>
             <button data-action="rescan" class="gh-btn-tactical px-3 py-1.5 font-black uppercase cursor-pointer">Riscansiona Libreria</button>
@@ -1005,6 +1125,7 @@
           <div class="flex flex-wrap gap-2">
             <button data-action="open-add" class="gh-btn-tactical px-5 py-2.5 text-xs font-black uppercase cursor-pointer">+ Aggiungi gioco .exe</button>
             <button data-action="open-onboarding" class="gh-btn-tactical px-4 py-2.5 text-xs font-black uppercase cursor-pointer">Procedura Guidata</button>
+            <button data-action="open-log-dir" class="gh-btn-tactical px-4 py-2.5 text-xs font-black uppercase cursor-pointer">Apri cartella log</button>
           </div>
           <button data-action="quit-app" class="gh-cut-sm px-5 py-2.5 text-xs font-black uppercase bg-rose-950/60 border border-rose-400/40 text-rose-200 cursor-pointer">Esci completamente da GamesHub</button>
         </div>
@@ -1091,14 +1212,14 @@
         if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
       });
     }
-    const tgTok = document.getElementById('tgTokenInput');
-    if (tgTok) tgTok.addEventListener('input', e => { state.tgTokenDraft = e.target.value; });
-    const tgChat = document.getElementById('tgChatInput');
-    if (tgChat) tgChat.addEventListener('input', e => { state.tgChatDraft = e.target.value; });
-
     if (state.activeTab !== 'library' || state.showGameDetail) {
       screenNav.syncFocus(null, { scroll: false });
+    } else if (state.libZone === 'tools') {
+      libToolsNav.syncFocus(null, { scroll: false });
+    } else if (!state.games.length) {
+      screenNav.syncFocus(null, { scroll: false });
     }
+    if (railFocused) applyRailFocus();
   }
 
   async function launchById(id) {
@@ -1122,9 +1243,13 @@
   }
   function closeAddModal() {
     document.getElementById('customModal').classList.add('hidden');
+    if (state.activeTab === 'library' && !state.showGameDetail && state.libZone === 'tools') {
+      libToolsNav.syncFocus(null, { scroll: false });
+    }
   }
 
   document.addEventListener('click', async e => {
+    if (railFocused && !e.target.closest('#openOverlayBtn')) resetRail();
     const navBtn = e.target.closest('.gh-nav-btn');
     if (navBtn) { navigateToView(navBtn.dataset.tab); return; }
     const modeBtn = e.target.closest('.input-mode-btn');
@@ -1287,9 +1412,44 @@
       state.settings = await window.gameshub.updateSettings({ casaHubLightSync: next });
       showToast(next ? 'Sync luci Matter & OpenRGB attivato' : 'Sync luci Matter & OpenRGB disattivato');
       render();
-    } else if (act === 'alert-toggle-tg-guide') {
-      state.tgGuideOpen = !state.tgGuideOpen;
+    } else if (act === 'toggle-companion-lan') {
+      const next = !state.settings.companionLanEnabled;
+      state.settings = await window.gameshub.updateSettings({ companionLanEnabled: next });
+      state.companionInfo = await window.gameshub.cmd('getCompanionInfo').catch(() => state.companionInfo);
+      showToast(next ? 'Companion LAN attivato (token richiesto)' : 'Companion LAN disattivato (solo localhost)');
       render();
+    } else if (act === 'companion-regen-token') {
+      const r = await window.gameshub.cmd('companionRegenerateToken').catch(() => null);
+      state.companionInfo = await window.gameshub.cmd('getCompanionInfo').catch(() => state.companionInfo);
+      showToast(r && r.ok ? 'Nuovo token generato: riaccoppia il telefono' : 'Errore rigenerazione token');
+      render();
+    } else if (act === 'companion-copy-pair') {
+      const url = el.dataset.url || '';
+      if (url && navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(() => showToast('Link di pairing copiato!')).catch(() => showToast('Copia non riuscita'));
+      }
+    } else if (act === 'companion-copy-token') {
+      const tok = el.dataset.token || '';
+      if (tok && navigator.clipboard) {
+        navigator.clipboard.writeText(tok).then(() => showToast('Token di pairing copiato!')).catch(() => showToast('Copia non riuscita'));
+      }
+    } else if (act === 'companion-qr-mode') {
+      state.companionQrMode = el.dataset.mode === 'tailscale' ? 'tailscale' : 'lan';
+      render();
+    } else if (act === 'companion-ensure-fw') {
+      showToast('Richiesta apertura porta Firewall TCP 8430...');
+      const r = await window.gameshub.cmd('companionEnsureFirewall').catch(() => null);
+      state.companionInfo = await window.gameshub.cmd('getCompanionInfo').catch(() => state.companionInfo);
+      showToast(r && r.ok ? 'Regola Firewall TCP 8430 creata!' : ((r && r.error) || 'Regola Firewall non creata'));
+      render();
+    } else if (act === 'companion-copy-fw') {
+      const cmd = el.dataset.cmd || '';
+      if (cmd && navigator.clipboard) {
+        navigator.clipboard.writeText(cmd).then(() => showToast('Comando Firewall copiato! Eseguilo in PowerShell Admin.')).catch(() => showToast('Copia non riuscita'));
+      }
+    } else if (act === 'open-log-dir') {
+      await window.gameshub.cmd('appOpenLogDir').catch(() => null);
+      showToast('Cartella log aperta');
     } else if (act === 'open-onboarding') {
       if (window.GH_ONBOARDING) window.GH_ONBOARDING.open(getTabContext());
     } else if (act === 'app-update-check') {
@@ -1322,30 +1482,6 @@
           }
         }
       }, 400);
-    } else if (act === 'alert-toggle') {
-      const r = await window.gameshub.cmd('alertsUpdateSettings', { [el.dataset.key]: el.dataset.val === '1' });
-      if (r && r.state) state.alertsState = r.state;
-      render();
-    } else if (act === 'alert-save-tg') {
-      const r = await window.gameshub.cmd('alertsUpdateSettings', { telegramToken: state.tgTokenDraft, telegramChatId: state.tgChatDraft });
-      if (r && r.state) { state.alertsState = r.state; state.tgTokenDraft = ''; state.tgChatDraft = ''; showToast('Configurazione Telegram salvata'); }
-      render();
-    } else if (act === 'alert-clear-tg') {
-      const r = await window.gameshub.cmd('alertsUpdateSettings', { clearTelegram: true });
-      if (r && r.state) { state.alertsState = r.state; showToast('Telegram rimosso'); }
-      render();
-    } else if (act === 'alert-read') {
-      const r = await window.gameshub.cmd('alertsMarkRead');
-      if (r && r.state) state.alertsState = r.state;
-      render();
-    } else if (act === 'alert-check') {
-      showToast('Controllo Epic Gratis, Wishlist e Driver AMD...');
-      const r = await window.gameshub.cmd('alertsCheckNow');
-      if (r && r.state) { state.alertsState = r.state; showToast(`${r.addedCount || 0} nuovi avvisi trovati`); }
-      render();
-    } else if (act === 'alert-test') {
-      const r = await window.gameshub.cmd('alertsTest');
-      showToast(r && r.telegramSent === true ? 'Test inviato (Windows + Telegram)!' : 'Test notifica Windows inviato!');
     } else if (act === 'hud-set-mode') {
       state.hudState = await window.gameshub.cmd('hudSetState', { mode: el.dataset.mode });
       showToast(`HUD Performance: ${el.dataset.mode.toUpperCase()}`);
@@ -1442,7 +1578,6 @@
   // Top bar & modal bindings
   document.getElementById('logoHomeBtn').onclick = () => navigateToView('library');
   document.getElementById('openOverlayBtn').onclick = () => window.gameshub.toggleOverlay(true);
-  document.getElementById('railAddBtn').onclick = openAddModal;
   document.getElementById('fullscreenBtn').onclick = () => window.gameshub.toggleFullscreen();
   const openSearchBtn = document.getElementById('openSearchBtn');
   if (openSearchBtn) openSearchBtn.onclick = () => { if (window.GH_GLOBAL_SEARCH) window.GH_GLOBAL_SEARCH.show(getTabContext()); };
@@ -1597,6 +1732,7 @@
       postToOverlay({ type: 'gh-gamepad', action });
       return;
     }
+    if (['left', 'right', 'up', 'down', 'a', 'b', 'x', 'y', 'lb', 'rb'].includes(action)) setPadMode(true);
     if (['left', 'right', 'up', 'down'].includes(action)) uiSnd('tick');
     else if (action === 'a') uiSnd('confirm');
     else if (action === 'b') uiSnd('back');
@@ -1635,19 +1771,34 @@
       return;
     }
 
-    // Library 3-zone navigation: hero <-> recent <-> grid
+    // Focus on the side rail (Overlay button)
+    if (railFocused) { handleRailAction(action); return; }
+
+    // Library zones: hero <-> recent <-> tools (toolbar + filters) <-> grid
     if (state.activeTab === 'library' && !state.showGameDetail) {
       const list = getFilteredGames();
-      const recent = state.games.slice(0, 4);
+      const recent = getVisibleGames().slice(0, 4);
       const screenEl = document.getElementById('screenRoot');
+
+      const enterLibTools = fromGrid => {
+        const card = document.querySelector('.gh-lib-card.gh-kbd-focus');
+        const refX = card ? card.getBoundingClientRect().left + card.offsetWidth / 2 : null;
+        state.libZone = 'tools';
+        libToolsNav.reset();
+        render();
+        if (fromGrid) libToolsNav.focusRow(-1, refX);
+        else libToolsNav.focusRow(0, null);
+      };
 
       if (!list.length && !recent.length) {
         if (action === 'b') { state.libraryFilter = 'Tutti'; state.libZone = 'hero'; render(); }
+        else if (action === 'left' && screenNav.isAtRowStart()) enterRail();
+        else if (['left', 'right', 'up', 'down', 'a'].includes(action)) screenNav.handleAction(action);
         return;
       }
 
       if (action === 'y') {
-        const activePlatforms = [...new Set(state.games.map(g => g.platform))];
+        const activePlatforms = [...new Set(getVisibleGames().map(g => g.platform))];
         const cycle = ['Tutti', 'Installati', ...activePlatforms];
         const nextIdx = (cycle.indexOf(state.libraryFilter) + 1) % cycle.length;
         state.libraryFilter = cycle[nextIdx];
@@ -1659,8 +1810,9 @@
       }
 
       if (state.libZone === 'hero') {
-        const hero = getGame(state.selectedGameId);
+        const hero = getHeroGame();
         if (action === 'left' || action === 'right') {
+          if (action === 'left' && state.heroBtnIdx === 0) { enterRail(); return; }
           state.heroBtnIdx = state.heroBtnIdx === 0 ? 1 : 0;
           render();
         } else if (action === 'down') {
@@ -1671,11 +1823,8 @@
             render();
             const rEl = document.querySelectorAll('.gh-recent-card')[state.recentIdx];
             if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          } else if (list.length) {
-            state.libZone = 'grid';
-            state.focusedIndex = 0;
-            state.selectedGameId = list[0].id;
-            render();
+          } else {
+            enterLibTools(false);
           }
         } else if (action === 'a' && hero) {
           if (state.heroBtnIdx === 0) launchById(hero.id);
@@ -1692,6 +1841,7 @@
         if (!recent.length) { state.libZone = 'hero'; render(); return; }
         state.recentIdx = Math.max(0, Math.min(recent.length - 1, state.recentIdx));
         if (action === 'left') {
+          if (state.recentIdx === 0) { enterRail(); return; }
           state.recentIdx = Math.max(0, state.recentIdx - 1);
           state.selectedGameId = recent[state.recentIdx].id;
           render();
@@ -1704,13 +1854,8 @@
           state.heroBtnIdx = 0;
           render();
           if (screenEl) screenEl.scrollTo({ top: 0, behavior: 'smooth' });
-        } else if (action === 'down' && list.length) {
-          state.libZone = 'grid';
-          state.focusedIndex = Math.min(state.recentIdx, list.length - 1);
-          state.selectedGameId = list[state.focusedIndex].id;
-          render();
-          const focusedEl = document.querySelector('.gh-lib-card.gh-kbd-focus');
-          if (focusedEl) focusedEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else if (action === 'down') {
+          enterLibTools(false);
         } else if (action === 'a') {
           launchById(recent[state.recentIdx].id);
         } else if (action === 'x') {
@@ -1724,14 +1869,59 @@
         return;
       }
 
+      if (state.libZone === 'tools') {
+        const info = libToolsNav.getRowInfo();
+        if (action === 'up') {
+          if (info.row > 0) {
+            libToolsNav.moveVertical(-1);
+          } else if (recent.length) {
+            state.libZone = 'recent';
+            state.recentIdx = Math.max(0, Math.min(recent.length - 1, state.recentIdx));
+            state.selectedGameId = recent[state.recentIdx].id;
+            render();
+            const rEl = document.querySelectorAll('.gh-recent-card')[state.recentIdx];
+            if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            state.libZone = 'hero';
+            state.heroBtnIdx = 0;
+            render();
+            if (screenEl) screenEl.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        } else if (action === 'down') {
+          if (info.row >= 0 && info.row < info.rowCount - 1) {
+            libToolsNav.moveVertical(1);
+          } else if (list.length) {
+            state.libZone = 'grid';
+            state.focusedIndex = 0;
+            state.selectedGameId = list[0].id;
+            render();
+            const fEl = document.querySelector('.gh-lib-card.gh-kbd-focus');
+            if (fEl) fEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        } else if (action === 'left') {
+          if (libToolsNav.isAtRowStart()) enterRail();
+          else libToolsNav.moveHorizontal(-1);
+        } else if (action === 'right') {
+          libToolsNav.moveHorizontal(1);
+        } else if (action === 'a') {
+          libToolsNav.activate();
+        } else if (action === 'b') {
+          state.libZone = 'hero';
+          render();
+          if (screenEl) screenEl.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
       // grid zone
-      if (!list.length) { state.libZone = 'hero'; render(); return; }
+      if (!list.length) { enterLibTools(false); return; }
       if (state.focusedIndex < 0 || state.focusedIndex >= list.length) state.focusedIndex = 0;
       const cols = getGridColumnCount();
 
       if (action === 'right') {
         state.focusedIndex = Math.min(list.length - 1, state.focusedIndex + 1);
       } else if (action === 'left') {
+        if (state.focusedIndex % cols === 0) { enterRail(); return; }
         state.focusedIndex = Math.max(0, state.focusedIndex - 1);
       } else if (action === 'down') {
         state.focusedIndex = Math.min(list.length - 1, state.focusedIndex + cols);
@@ -1739,18 +1929,7 @@
         if (state.focusedIndex >= cols) {
           state.focusedIndex = Math.max(0, state.focusedIndex - cols);
         } else {
-          state.libZone = recent.length ? 'recent' : 'hero';
-          if (recent.length) {
-            state.recentIdx = Math.min(state.focusedIndex, recent.length - 1);
-            state.selectedGameId = recent[state.recentIdx].id;
-          }
-          render();
-          if (state.libZone === 'hero' && screenEl) {
-            screenEl.scrollTo({ top: 0, behavior: 'smooth' });
-          } else {
-            const rEl = document.querySelectorAll('.gh-recent-card')[state.recentIdx];
-            if (rEl) rEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
+          enterLibTools(true);
           return;
         }
       } else if (action === 'a') {
@@ -1789,6 +1968,10 @@
       navigateToView('library');
       return;
     }
+    if (action === 'left' && screenNav.isAtRowStart()) {
+      enterRail();
+      return;
+    }
     screenNav.handleAction(action);
   }
 
@@ -1802,7 +1985,7 @@
 
   // Boot
   async function boot() {
-    const [lib, settings, tel, d3, drv, profs, meta, hud, alerts] = await Promise.all([
+    const [lib, settings, tel, d3, drv, profs, meta, hud, companionInfo] = await Promise.all([
       window.gameshub.getLibrary(),
       window.gameshub.getSettings(),
       window.gameshub.getTelemetry(),
@@ -1811,7 +1994,7 @@
       window.gameshub.getGameProfiles().catch(() => ({})),
       window.gameshub.cmd('libMetaGet').catch(() => null),
       window.gameshub.cmd('hudGetState').catch(() => null),
-      window.gameshub.cmd('alertsGetState').catch(() => null)
+      window.gameshub.cmd('getCompanionInfo').catch(() => null)
     ]);
     state.games = lib.games || [];
     state.platformSummary = lib.platformSummary || [];
@@ -1825,7 +2008,7 @@
     state.gameProfiles = profs || {};
     if (meta) state.libMeta = meta;
     if (hud) state.hudState = hud;
-    if (alerts) state.alertsState = alerts;
+    if (companionInfo) state.companionInfo = companionInfo;
     if (window.gameshub.onHudMode) window.gameshub.onHudMode(h => { if (h) { state.hudState = h; if (state.activeTab === 'settings') render(); } });
     render();
     if (state.settings && state.settings.onboardingDone === false && window.GH_ONBOARDING) {

@@ -212,6 +212,7 @@ function mapGogProduct(p, isUpcoming = false) {
   const discountPct = Math.abs(parseInt(priceObj.discount || 0, 10)) || (baseAmt > finalAmt ? Math.round((1 - finalAmt / baseAmt) * 100) : 0);
   const slug = p.slug || '';
   const rawUrl = p.storeLink || (slug ? `https://www.gog.com/en/game/${slug}` : 'https://www.gog.com/en/games?discounted=true');
+  const genres = Array.isArray(p.genres) ? p.genres.map(g => (typeof g === 'string' ? g : (g?.name || g?.slug || ''))).filter(Boolean) : [];
   return {
     id: isUpcoming ? `gog-up:${p.id || slug}` : `gog:${p.id || slug}`,
     gogId: p.id ? String(p.id) : null,
@@ -232,6 +233,7 @@ function mapGogProduct(p, isUpcoming = false) {
     isUpcoming,
     isPreorder: isUpcoming && finalAmt > 0,
     releaseDate: p.releaseDate || (isUpcoming ? 'In arrivo' : null),
+    genres,
     reviewScore: p.reviewsRating ? Math.round(Number(p.reviewsRating) * 20) : null,
     reviewLabel: p.reviewsRating ? `${Number(p.reviewsRating).toFixed(1)}/5` : null,
     endsAt: null,
@@ -269,6 +271,11 @@ async function hydrateXboxProducts(ids, isUpcoming = false) {
     const usage = (p.MarketProperties?.[0]?.UsageData || []).find(u => u.AggregateTimeSpan === 'AllTime');
     const avg = usage && Number(usage.AverageRating || 0) > 0 ? Number(usage.AverageRating) : null;
     const img = pickXboxHighResImage(loc.Images || []);
+    const rawCats = [
+      p.Properties?.Category,
+      ...(Array.isArray(p.Properties?.Categories) ? p.Properties.Categories : [])
+    ].filter(Boolean);
+    const categories = [...new Set(rawCats.map(c => String(c).trim()).filter(Boolean))];
     out.push({
       id: isUpcoming ? `xbox-up:${p.ProductId}` : `xbox:${p.ProductId}`,
       xboxBigId: p.ProductId,
@@ -289,6 +296,7 @@ async function hydrateXboxProducts(ids, isUpcoming = false) {
       isUpcoming,
       isPreorder: isUpcoming && listPrice > 0,
       releaseDate: p.MarketProperties?.[0]?.OriginalReleaseDate ? String(p.MarketProperties[0].OriginalReleaseDate).slice(0, 10) : (isUpcoming ? 'In arrivo' : null),
+      genres: categories,
       xboxRating: avg,
       xboxRatingCount: usage ? Number(usage.RatingCount || 0) : 0,
       reviewScore: avg ? Math.round(avg * 20) : null,
@@ -602,21 +610,237 @@ async function searchStoreCatalog({ query } = {}, deps = {}) {
   return { ok: true, query: q, results: attachOwnership(merged, lib, cfg.ownedCache) };
 }
 
-let xboxSiglCache = { at: 0, ids: [] };
+const CATALOG_CATEGORIES = [
+  { id: 'all',        label: 'Tutti i generi' },
+  { id: 'action',     label: 'Azione' },
+  { id: 'rpg',        label: 'GDR / RPG' },
+  { id: 'adventure',  label: 'Avventura' },
+  { id: 'shooter',    label: 'Sparatutto' },
+  { id: 'strategy',   label: 'Strategia' },
+  { id: 'simulation', label: 'Simulazione' },
+  { id: 'racing',     label: 'Corse' },
+  { id: 'sports',     label: 'Sport' },
+  { id: 'indie',      label: 'Indie' },
+  { id: 'horror',     label: 'Horror' },
+  { id: 'coop',       label: 'Co-op' },
+  { id: 'fighting',   label: 'Picchiaduro' },
+  { id: 'platformer', label: 'Platform' },
+  { id: 'free',       label: 'Gratis / F2P' }
+];
 
-async function getPlatformCatalog({ platformId, page = 0, sort = 'popular' } = {}, deps = {}) {
+const CATALOG_PLATFORM_ORDER = ['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'battlenet', 'amazon'];
+
+const PLATFORM_CATALOG_CAPABILITIES = {
+  steam: {
+    id: 'steam',
+    name: 'Steam',
+    mode: 'full',
+    supportsCategories: true,
+    supportedCategories: ['all', 'action', 'rpg', 'adventure', 'shooter', 'strategy', 'simulation', 'racing', 'sports', 'indie', 'horror', 'coop', 'fighting', 'platformer', 'free'],
+    supportedSorts: ['popular', 'price_asc', 'price_desc', 'new'],
+    currency: 'EUR',
+    badge: 'Catalogo + Generi',
+    sourceNote: 'Catalogo pubblico Steam Italia (prezzi EUR · filtri genere, prezzo e ordinamento nativi).'
+  },
+  epic: {
+    id: 'epic',
+    name: 'Epic Games',
+    mode: 'partial',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: ['popular', 'price_asc', 'cut'],
+    currency: 'USD',
+    badge: 'Parziale (USD)',
+    sourceNote: 'Indice parziale via CheapShark (prezzi USD, senza filtro genere): le API ufficiali del catalogo Epic Games Store sono bloccate da Cloudflare. Usa "Apri Epic Store" per sfogliare l’intero catalogo per genere.'
+  },
+  gog: {
+    id: 'gog',
+    name: 'GOG',
+    mode: 'full',
+    supportsCategories: true,
+    supportedCategories: ['all', 'action', 'rpg', 'adventure', 'shooter', 'strategy', 'simulation', 'racing', 'sports', 'free'],
+    supportedSorts: ['popular', 'price_asc', 'price_desc', 'new'],
+    currency: 'EUR',
+    badge: 'Catalogo + Generi',
+    sourceNote: 'Catalogo pubblico GOG Italia (DRM-free, prezzi EUR · filtri genere, prezzo e ordinamento nativi).'
+  },
+  xbox: {
+    id: 'xbox',
+    name: 'Xbox',
+    mode: 'full',
+    supportsCategories: true,
+    supportedCategories: ['all', 'action', 'rpg', 'shooter', 'strategy', 'simulation', 'racing', 'sports', 'fighting', 'platformer', 'free'],
+    supportedSorts: ['popular', 'price_asc', 'price_desc', 'new'],
+    currency: 'EUR',
+    badge: 'Catalogo + Generi',
+    sourceNote: 'Catalogo Xbox PC / PC Game Pass via Microsoft DisplayCatalog Italia (prezzi EUR · categorie ufficiali Microsoft).'
+  },
+  ea: {
+    id: 'ea',
+    name: 'EA App',
+    mode: 'store_only',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: [],
+    currency: 'EUR',
+    badge: 'Solo Store esterno',
+    sourceNote: 'EA App non espone un’API pubblica per sfogliare il catalogo internamente (e il vecchio feed CheapShark Origin è dismesso). Apri lo store ufficiale EA nel browser o nell’app.'
+  },
+  ubisoft: {
+    id: 'ubisoft',
+    name: 'Ubisoft',
+    mode: 'partial',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: ['popular', 'price_asc', 'cut'],
+    currency: 'USD',
+    badge: 'Parziale (USD)',
+    sourceNote: 'Indice parziale via CheapShark (prezzi USD, senza filtro genere): Ubisoft Store non espone un’API catalogo pubblica aperta con generi. Usa "Apri Ubisoft Store" per il catalogo completo.'
+  },
+  battlenet: {
+    id: 'battlenet',
+    name: 'Battle.net',
+    mode: 'store_only',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: [],
+    currency: 'EUR',
+    badge: 'Solo Store esterno',
+    sourceNote: 'Battle.net non espone un’API catalogo pubblica aperta per app esterne. Apri lo shop ufficiale Battle.net nel browser o nel client.'
+  },
+  amazon: {
+    id: 'amazon',
+    name: 'Amazon Gaming',
+    mode: 'store_only',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: [],
+    currency: 'EUR',
+    badge: 'Solo Store esterno',
+    sourceNote: 'Amazon Gaming / Prime Gaming non espone un’API pubblica per sfogliare il catalogo internamente. Apri direttamente Amazon Gaming con il tuo account.'
+  }
+};
+
+const STEAM_TAG_MAP = {
+  action: 19,
+  rpg: 122,
+  adventure: 21,
+  shooter: 1774,
+  strategy: 9,
+  simulation: 599,
+  racing: 699,
+  sports: 701,
+  indie: 492,
+  horror: 1667,
+  coop: 1685,
+  fighting: 1743,
+  platformer: 1625
+};
+
+const GOG_GENRE_MAP = {
+  action: 'action',
+  adventure: 'adventure',
+  rpg: 'rpg',
+  shooter: 'shooter',
+  strategy: 'strategy',
+  simulation: 'simulation',
+  racing: 'racing',
+  sports: 'sports'
+};
+
+const XBOX_CAT_MATCHERS = {
+  action: /action/i,
+  rpg: /role playing|\brpg\b/i,
+  shooter: /shooter/i,
+  strategy: /strategy/i,
+  simulation: /simulation/i,
+  racing: /racing|flying/i,
+  sports: /sports/i,
+  fighting: /fighting/i,
+  platformer: /platformer/i
+};
+
+let xboxSiglCache = { at: 0, ids: [] };
+let xboxHydratedCache = { at: 0, items: [] };
+
+function getCatalogMeta() {
+  return {
+    ok: true,
+    platformOrder: CATALOG_PLATFORM_ORDER,
+    categories: CATALOG_CATEGORIES,
+    platforms: PLATFORM_CATALOG_CAPABILITIES
+  };
+}
+
+async function ensureXboxSiglIds() {
+  if (xboxSiglCache.ids.length && Date.now() - xboxSiglCache.at <= CACHE_TTL_MS) {
+    return xboxSiglCache.ids;
+  }
+  const sig = await fetchJson('https://catalog.gamepass.com/sigls/v2?id=fdd9e2a7-0fee-49f6-ad69-4354098401ff&language=it-it&market=IT');
+  const ids = (Array.isArray(sig) ? sig : []).filter(x => x && x.id).slice(2).map(x => x.id);
+  xboxSiglCache = { at: Date.now(), ids };
+  return ids;
+}
+
+async function ensureXboxHydratedAll() {
+  if (xboxHydratedCache.items.length && Date.now() - xboxHydratedCache.at <= CACHE_TTL_MS) {
+    return xboxHydratedCache.items;
+  }
+  const ids = await ensureXboxSiglIds();
+  const batchSize = 24;
+  const batches = [];
+  for (let i = 0; i < ids.length; i += batchSize) {
+    batches.push(ids.slice(i, i + batchSize));
+  }
+  const allItems = [];
+  const concurrency = 6;
+  for (let i = 0; i < batches.length; i += concurrency) {
+    const slice = batches.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(slice.map(b => hydrateXboxProducts(b, false)));
+    for (const r of settled) {
+      if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+        allItems.push(...r.value);
+      }
+    }
+  }
+  if (allItems.length) {
+    xboxHydratedCache = { at: Date.now(), items: allItems };
+  }
+  return allItems;
+}
+
+async function getPlatformCatalog({ platformId, page = 0, sort = 'popular', category = 'all', onSaleOnly = false } = {}, deps = {}) {
   const { store, getCurrentLibrary } = deps;
   const cfg = store ? store.getAccountsConfig() : { ownedCache: {} };
   const lib = typeof getCurrentLibrary === 'function' ? getCurrentLibrary() : { games: [] };
   const p = Math.max(0, Number(page) || 0);
   const pageSize = 24;
+  const capability = PLATFORM_CATALOG_CAPABILITIES[platformId] || {
+    id: platformId,
+    name: String(platformId || 'Store'),
+    mode: 'store_only',
+    supportsCategories: false,
+    supportedCategories: [],
+    supportedSorts: [],
+    currency: 'EUR',
+    badge: 'Solo Store esterno',
+    sourceNote: 'Questa piattaforma non espone un’API catalogo pubblica: apri direttamente lo store esterno.'
+  };
+  const activeCat = capability.supportsCategories && capability.supportedCategories.includes(category)
+    ? category
+    : 'all';
 
   try {
     if (platformId === 'steam') {
+      const steamPageSize = 25;
       const sortParam = sort === 'price_asc' ? '&sort_by=Price_ASC'
         : (sort === 'price_desc' ? '&sort_by=Price_DESC'
           : (sort === 'new' ? '&sort_by=Released_DESC' : ''));
-      const url = `https://store.steampowered.com/search/results/?query=&start=${p * pageSize}&count=${pageSize}&cc=it&l=italian&json=1${sortParam}`;
+      const catParam = activeCat === 'free'
+        ? '&maxprice=free'
+        : (STEAM_TAG_MAP[activeCat] ? `&tags=${STEAM_TAG_MAP[activeCat]}` : '');
+      const saleParam = onSaleOnly ? '&specials=1' : '';
+      const url = `https://store.steampowered.com/search/results/?query=&start=${p * steamPageSize}&count=${steamPageSize}&cc=it&l=italian&json=1&category1=998${sortParam}${catParam}${saleParam}`;
       const data = await fetchJson(url);
       const rawItems = Array.isArray(data?.items) ? data.items : [];
       const mapped = rawItems.map(it => {
@@ -660,47 +884,126 @@ async function getPlatformCatalog({ platformId, page = 0, sort = 'popular' } = {
           source: 'steam'
         };
       });
-      return { ok: true, platformId, page: p, items: attachOwnership(items, lib, cfg.ownedCache), hasMore: items.length >= pageSize, totalHint: 'Catalogo Steam IT' };
+      const catLabel = CATALOG_CATEGORIES.find(c => c.id === activeCat)?.label || '';
+      return {
+        ok: true,
+        platformId,
+        category: activeCat,
+        page: p,
+        items: attachOwnership(items, lib, cfg.ownedCache),
+        hasMore: rawItems.length >= steamPageSize,
+        totalHint: activeCat !== 'all' ? `Steam IT · ${catLabel}` : 'Catalogo Steam IT',
+        capability
+      };
     }
 
     if (platformId === 'gog') {
       const order = sort === 'price_asc' ? 'asc:price'
         : (sort === 'price_desc' ? 'desc:price'
-          : (sort === 'new' ? 'desc:releaseDate' : 'desc:bestselling'));
-      const url = `https://catalog.gog.com/v1/catalog?limit=${pageSize}&page=${p + 1}&order=${order}&productType=in:game&countryCode=IT&currencyCode=EUR&locale=en-US`;
+          : (sort === 'new' ? 'desc:releaseDate' : (activeCat === 'free' ? 'desc:trending' : 'desc:bestselling')));
+      const catParam = activeCat === 'free'
+        ? '&price=between:0,0'
+        : (GOG_GENRE_MAP[activeCat] ? `&genres=in:${GOG_GENRE_MAP[activeCat]}` : '');
+      const saleParam = onSaleOnly ? '&discounted=eq:true' : '';
+      const url = `https://catalog.gog.com/v1/catalog?limit=${pageSize}&page=${p + 1}&order=${order}&productType=in:game&countryCode=IT&currencyCode=EUR&locale=en-US${catParam}${saleParam}`;
       const data = await fetchJson(url);
       const products = Array.isArray(data?.products) ? data.products : [];
       const items = products.filter(pr => pr && pr.title).map(pr => mapGogProduct(pr, false));
-      return { ok: true, platformId, page: p, items: attachOwnership(items, lib, cfg.ownedCache), hasMore: p + 1 < Number(data?.pages || 1), totalHint: data?.productCount ? `${data.productCount} giochi` : 'Catalogo GOG' };
+      return {
+        ok: true,
+        platformId,
+        category: activeCat,
+        page: p,
+        items: attachOwnership(items, lib, cfg.ownedCache),
+        hasMore: p + 1 < Number(data?.pages || 1),
+        totalHint: data?.productCount ? `${data.productCount} giochi GOG` : 'Catalogo GOG',
+        capability
+      };
     }
 
     if (platformId === 'xbox') {
-      if (!xboxSiglCache.ids.length || Date.now() - xboxSiglCache.at > CACHE_TTL_MS) {
-        const sig = await fetchJson('https://catalog.gamepass.com/sigls/v2?id=fdd9e2a7-0fee-49f6-ad69-4354098401ff&language=it-it&market=IT');
-        xboxSiglCache = { at: Date.now(), ids: (Array.isArray(sig) ? sig : []).filter(x => x && x.id).slice(2).map(x => x.id) };
+      const needsFull = activeCat !== 'all' || sort !== 'popular' || Boolean(onSaleOnly);
+      if (!needsFull && !xboxHydratedCache.items.length) {
+        const ids = await ensureXboxSiglIds();
+        const slice = ids.slice(p * pageSize, (p + 1) * pageSize);
+        const items = slice.length ? await hydrateXboxProducts(slice, false) : [];
+        return {
+          ok: true,
+          platformId,
+          category: activeCat,
+          page: p,
+          items: attachOwnership(items, lib, cfg.ownedCache),
+          hasMore: (p + 1) * pageSize < ids.length,
+          totalHint: `${ids.length} giochi Xbox PC`,
+          capability
+        };
       }
-      const slice = xboxSiglCache.ids.slice(p * pageSize, (p + 1) * pageSize);
-      const items = slice.length ? await hydrateXboxProducts(slice, false) : [];
-      if (sort === 'price_asc') items.sort((a, b) => a.price - b.price);
-      else if (sort === 'price_desc') items.sort((a, b) => b.price - a.price);
-      return { ok: true, platformId, page: p, items: attachOwnership(items, lib, cfg.ownedCache), hasMore: (p + 1) * pageSize < xboxSiglCache.ids.length, totalHint: `${xboxSiglCache.ids.length} giochi PC` };
+
+      const allItems = await ensureXboxHydratedAll();
+      let filtered = allItems.slice();
+      if (activeCat === 'free') {
+        filtered = filtered.filter(it => it.isFree || Number(it.price || 0) <= 0);
+      } else if (activeCat !== 'all' && XBOX_CAT_MATCHERS[activeCat]) {
+        const rx = XBOX_CAT_MATCHERS[activeCat];
+        filtered = filtered.filter(it => Array.isArray(it.genres) && it.genres.some(g => rx.test(g)));
+      }
+      if (onSaleOnly) {
+        filtered = filtered.filter(it => Number(it.discountPct || 0) > 0);
+      }
+      if (sort === 'price_asc') filtered.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+      else if (sort === 'price_desc') filtered.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+      else if (sort === 'new') {
+        filtered.sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+      }
+      const pageItems = filtered.slice(p * pageSize, (p + 1) * pageSize);
+      return {
+        ok: true,
+        platformId,
+        category: activeCat,
+        page: p,
+        items: attachOwnership(pageItems, lib, cfg.ownedCache),
+        hasMore: (p + 1) * pageSize < filtered.length,
+        totalHint: `${filtered.length} giochi Xbox PC`,
+        capability
+      };
     }
 
     if (platformId === 'epic' || platformId === 'ubisoft') {
       const storeID = platformId === 'epic' ? '25' : '13';
       const csSort = sort === 'price_asc' ? 'Price' : (sort === 'cut' ? 'Savings' : 'DealRating');
-      const items = await fetchCheapSharkByStore(`storeID=${storeID}&pageSize=${pageSize}&pageNumber=${p}&sortBy=${csSort}`);
-      return { ok: true, platformId, page: p, items: attachOwnership(items, lib, cfg.ownedCache), hasMore: items.length >= pageSize, totalHint: platformId === 'epic' ? 'Catalogo Epic' : 'Catalogo Ubisoft' };
+      const saleParam = onSaleOnly ? '&onSale=1' : '';
+      const items = await fetchCheapSharkByStore(`storeID=${storeID}&pageSize=${pageSize}&pageNumber=${p}&sortBy=${csSort}${saleParam}`);
+      return {
+        ok: true,
+        platformId,
+        category: 'all',
+        page: p,
+        items: attachOwnership(items, lib, cfg.ownedCache),
+        hasMore: items.length >= pageSize,
+        totalHint: platformId === 'epic' ? 'Indice Epic (CheapShark USD)' : 'Indice Ubisoft (CheapShark USD)',
+        capability
+      };
     }
 
-    return { ok: true, platformId, page: p, items: [], hasMore: false, storeOnly: true };
+    return {
+      ok: true,
+      platformId,
+      category: 'all',
+      page: 0,
+      items: [],
+      hasMore: false,
+      storeOnly: true,
+      totalHint: 'Solo store esterno',
+      capability
+    };
   } catch (err) {
-    return { ok: false, platformId, page: p, items: [], hasMore: false, error: err.message };
+    return { ok: false, platformId, category: activeCat, page: p, items: [], hasMore: false, capability, error: err.message };
   }
 }
 
 module.exports = {
   getStoreFeed,
   searchStoreCatalog,
-  getPlatformCatalog
+  getPlatformCatalog,
+  getCatalogMeta
 };

@@ -7,6 +7,7 @@ const spotifyConnect = require('./spotify-connect');
 const cloudGaming = require('./cloud-gaming');
 const smartNotifier = require('./smart-notifier');
 const appUpdater = require('./app-updater');
+const logger = require('./logger');
 
 /*
  * Single extension point for new GamesHub backend commands.
@@ -42,6 +43,7 @@ function registerCommands(ipcMain, previewHandlers, deps) {
     wishlistMarkAlertsRead: () => storeInsights.markAlertsRead(deps),
     storeOpenModManager: tool => storeInsights.openModManager(tool, deps),
     storeGetPlatformCatalog: opts => storeCatalog.getPlatformCatalog(opts || {}, deps),
+    storeGetCatalogMeta: () => storeCatalog.getCatalogMeta(),
     socialGetOverview: opts => deps.social.getSocialOverview(deps, Boolean(opts && opts.forceFriends)),
     socialRefreshFriends: () => deps.social.getFriendsOverview(deps, true),
     mediaGetNowPlaying: force => deps.social.getNowPlaying(Boolean(force)),
@@ -69,6 +71,20 @@ function registerCommands(ipcMain, previewHandlers, deps) {
     appCheckUpdate: force => appUpdater.checkForUpdates(Boolean(force)),
     appDownloadUpdate: () => appUpdater.downloadAndInstallWindows(deps),
     appGetUpdateProgress: () => appUpdater.getUpdateProgress(),
+    appOpenLogDir: () => logger.openLogDir(deps.shell),
+    companionRegenerateToken: () => {
+      if (typeof deps.regenerateCompanionToken === 'function') {
+        const token = deps.regenerateCompanionToken();
+        return { ok: Boolean(token), token };
+      }
+      return { ok: false, error: 'Companion server non disponibile' };
+    },
+    companionEnsureFirewall: async () => {
+      if (typeof deps.ensureCompanionFirewall === 'function') {
+        return await deps.ensureCompanionFirewall();
+      }
+      return { ok: false, error: 'Gestione firewall non disponibile' };
+    },
     libMetaGet: () => {
       const lib = typeof deps.getCurrentLibrary === 'function' ? deps.getCurrentLibrary() : { games: [] };
       const meta = deps.store.getLibraryMeta();
@@ -132,12 +148,27 @@ function registerCommands(ipcMain, previewHandlers, deps) {
     getCompanionInfo: () => {
       const host = cloudGaming.getHostIps();
       const tailscaleHost = host.tailscaleDns || host.tailscaleIp || null;
+      const srv = typeof deps.getCompanionStatus === 'function'
+        ? deps.getCompanionStatus({ checkFirewall: true })
+        : { port: 8430, lanEnabled: false, listenHost: '127.0.0.1', running: false, listenError: '', firewallOk: null, firewallCmd: '' };
+      const token = typeof deps.getCompanionToken === 'function' ? deps.getCompanionToken() : '';
+      const q = token ? `?token=${encodeURIComponent(token)}` : '';
       return {
-        port: 8430,
-        localUrl: 'http://127.0.0.1:8430/mobile.html',
-        lanUrl: host.lanIp ? `http://${host.lanIp}:8430/mobile.html` : null,
-        tailscaleUrl: host.tailscaleIp ? `http://${host.tailscaleIp}:8430/mobile.html` : null,
-        httpsTailscaleUrl: host.tailscaleDns ? `https://${host.tailscaleDns}:8443/mobile.html` : (tailscaleHost ? `http://${tailscaleHost}:8430/mobile.html` : null)
+        port: srv.port || 8430,
+        lanEnabled: Boolean(srv.lanEnabled),
+        listenHost: srv.listenHost || (srv.lanEnabled ? '0.0.0.0' : '127.0.0.1'),
+        running: Boolean(srv.running),
+        listenError: srv.listenError || '',
+        firewallOk: srv.firewallOk,
+        firewallCmd: srv.firewallCmd || '',
+        lanIp: host.lanIp || null,
+        tailscaleIp: host.tailscaleIp || null,
+        tailscaleDns: host.tailscaleDns || null,
+        token,
+        localUrl: `http://127.0.0.1:${srv.port || 8430}/mobile.html${q}`,
+        lanUrl: host.lanIp ? `http://${host.lanIp}:${srv.port || 8430}/mobile.html${q}` : null,
+        tailscaleUrl: host.tailscaleIp ? `http://${host.tailscaleIp}:${srv.port || 8430}/mobile.html${q}` : null,
+        httpsTailscaleUrl: host.tailscaleDns ? `https://${host.tailscaleDns}:8443/mobile.html${q}` : (tailscaleHost ? `http://${tailscaleHost}:${srv.port || 8430}/mobile.html${q}` : null)
       };
     }
   };

@@ -3,6 +3,8 @@ const path = require('path');
 const storeCatalog = require('./store-catalog');
 const storeInsights = require('./store-insights');
 const driverUpdater = require('./driver-updater');
+const logger = require('./logger');
+const secrets = require('./secrets');
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -21,21 +23,48 @@ function readState(store) {
   try {
     const p = getStatePath(store);
     if (!fs.existsSync(p)) return { settings: { ...DEFAULT_SETTINGS }, seenKeys: [], items: [], lastCheckAt: null };
-    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return {
-      settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
+    const raw = store && typeof store.readJson === 'function'
+      ? store.readJson(p, {})
+      : JSON.parse(fs.readFileSync(p, 'utf8'));
+    const settings = { ...DEFAULT_SETTINGS, ...(raw.settings || {}) };
+    let migrated = false;
+    if (typeof settings.telegramToken === 'string' && settings.telegramToken) {
+      if (secrets.needsMigration(settings.telegramToken)) migrated = true;
+      settings.telegramToken = secrets.decryptSecret(settings.telegramToken);
+    }
+    const state = {
+      settings,
       seenKeys: Array.isArray(raw.seenKeys) ? raw.seenKeys : [],
       items: Array.isArray(raw.items) ? raw.items : [],
       lastCheckAt: raw.lastCheckAt || null
     };
-  } catch {
+    if (migrated) {
+      logger.info('secrets', 'Migrazione trasparente token Telegram verso safeStorage');
+      writeState(store, state);
+    }
+    return state;
+  } catch (err) {
+    logger.warn('smart-notifier', 'Errore lettura smart-alerts.json', err);
     return { settings: { ...DEFAULT_SETTINGS }, seenKeys: [], items: [], lastCheckAt: null };
   }
 }
 
 function writeState(store, data) {
   store.ensureDirs();
-  fs.writeFileSync(getStatePath(store), JSON.stringify(data, null, 2), 'utf8');
+  const toPersist = {
+    ...(data || {}),
+    settings: {
+      ...((data && data.settings) || {}),
+      telegramToken: data && data.settings && data.settings.telegramToken
+        ? secrets.encryptSecret(data.settings.telegramToken)
+        : ''
+    }
+  };
+  if (store && typeof store.writeJson === 'function') {
+    store.writeJson(getStatePath(store), toPersist);
+  } else {
+    fs.writeFileSync(getStatePath(store), JSON.stringify(toPersist, null, 2), 'utf8');
+  }
   return data;
 }
 

@@ -15,7 +15,7 @@ Native Windows 11 Electron gaming launcher, hardware cockpit, in-game overlay, a
 - **Mobile Companion (Android / iOS)**: Touch-friendly remote cockpit, library launcher, store, wishlist, social/media controls, and Capacitor native wrapper (`mobile/`).
 
 ## Installation (Windows)
-1. Download `GamesHub Setup 0.5.0.exe` from the [Releases](../../releases) page.
+1. Download `GamesHub Setup 0.7.0.exe` from the [Releases](../../releases) page.
 2. Run the installer (if Windows SmartScreen shows an unsigned-app warning, click **More info → Run anyway**).
 3. Complete the optional 3-step Setup Wizard on first launch.
 
@@ -35,8 +35,12 @@ npm run build:win
 See `mobile/` for the Android & iOS native wrapper configuration. Pushing a tag or triggering the GitHub Actions workflow builds both the Windows `.exe` installer and Android `.apk` automatically.
 
 ## Privacy & Security
+- **Opt-in Companion LAN with Pairing Token**: The local companion server listens on `127.0.0.1:8430` by default. When **Companion LAN** is enabled in Settings, every `/api/rpc` and `/api/events` request requires a 32-byte random pairing token (`X-GamesHub-Token`, constant-time verified), with no cross-origin CORS reflection and a strict remote method allowlist. You can regenerate the token at any time to revoke paired devices.
+- **Restricted Local Media Serving**: Local cover and screenshot routes only serve validated image files inside approved directories (blocking arbitrary file reads).
+- **Encrypted Secrets at Rest**: API keys and tokens (ITAD, Steam, OpenXBL, Spotify OAuth, Telegram Bot) are encrypted using Electron `safeStorage` (Windows DPAPI) in `%APPDATA%\GamesHub\` with transparent migration from older versions.
+- **Verified Auto-Updater**: Updates download strictly over HTTPS into a randomized temp directory and verify the SHA-256 checksum (GitHub asset digest or `SHA256SUMS.txt`) before execution.
+- **Hardened Renderer & Logs**: `sandbox: true` and strict Content-Security-Policy on Electron windows, atomic JSON writes with `.bak` recovery, and rotating logs in `%APPDATA%\GamesHub\logs\`.
 - Zero hardcoded API keys, tokens, or personal credentials.
-- All user data, API keys, and OAuth tokens are stored locally in `%APPDATA%\GamesHub\` (excluded from Git).
 - `bridge/bin/` compiles locally via Windows built-in C# compiler (`csc.exe`) or is bundled in release installers.
 
 ## License

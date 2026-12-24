@@ -2,7 +2,7 @@
   const api = window.gameshub;
   const P = window.GH_PLATFORMS;
   const TAB_ORDER = ['library', 'store', 'social', 'wishlist', 'cockpit', 'system'];
-  const MOBILE_APP_VERSION = '0.6.2';
+  const MOBILE_APP_VERSION = '0.7.0';
   const GITHUB_RELEASES_API = 'https://api.github.com/repos/thatsmil1/GamesHub/releases/latest';
 
   function cmpVer(a, b) {
@@ -119,7 +119,7 @@
   let mediaIgnorePollUntil = 0;
   let lastNpThumbSrc = '';
 
-  const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = window.GH_ESC || (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const fmtPrice = (v, cur) => {
     const n = Number(v || 0);
     if (n <= 0) return 'GRATIS';
@@ -491,12 +491,41 @@
 
         ${st.loadingDetail ? `<div class="m-card p-6 text-center text-sm font-mono text-violet-200 animate-pulse">Caricamento...</div>` : `
           <div class="m-card p-4 space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Prezzi</div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Prezzi</div>
+                ${ph?.isPartialHistory
+                  ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/65 border border-amber-400/55 text-amber-200 text-[10px] font-mono font-black uppercase">Parziale</span>`
+                  : (ph?.hasItadHistory ? `<span class="px-1.5 py-0.5 rounded bg-emerald-950/65 border border-emerald-400/55 text-emerald-200 text-[10px] font-mono font-black uppercase">ITAD</span>` : '')}
+              </div>
               <div class="flex gap-1">${['1D','1W','1M','YTD','MAX'].map(tf => `<button data-act="m-tf" data-tf="${tf}" class="px-2 py-1 rounded-lg text-xs font-mono font-bold border ${st.chartTf === tf ? 'border-violet-400 bg-violet-500/35 text-white' : 'border-white/20 text-white/70'}">${tf}</button>`).join('')}</div>
             </div>
+            <div id="mChartReadout" class="text-xs font-mono text-violet-200/90">${ph ? esc(ph.sourceLabel) : 'In attesa dati'}</div>
             <div id="mPriceChart" class="w-full h-52 rounded-xl overflow-hidden border border-violet-400/25"></div>
-            ${ph ? `<div class="text-xs font-mono m-sub">${esc(ph.sourceLabel)}</div>` : ''}
+            ${ph ? `
+              <div class="grid grid-cols-3 gap-2 text-xs font-mono">
+                <div class="rounded-lg p-2 bg-black/45 border border-white/10">
+                  <div class="text-[10px] m-sub">ATTUALE</div>
+                  <div class="text-emerald-300 font-black">${fmtPrice(ph.currentPrice, ph.currency)}</div>
+                </div>
+                <div class="rounded-lg p-2 bg-black/45 border border-white/10">
+                  <div class="text-[10px] m-sub">LISTINO</div>
+                  <div class="text-white font-black">${fmtPrice(ph.regularPrice, ph.currency)}</div>
+                </div>
+                ${ph.currency === 'EUR' && !ph.hasItadHistory && ph.cheapSharkLowUsd ? `
+                  <div class="rounded-lg p-2 bg-black/45 border border-amber-400/35">
+                    <div class="text-[10px] text-amber-300">MIN (USD RIF.)</div>
+                    <div class="text-amber-200 font-black">${fmtPrice(ph.cheapSharkLowUsd.price, 'USD')}</div>
+                  </div>
+                ` : `
+                  <div class="rounded-lg p-2 bg-black/45 border border-amber-400/30">
+                    <div class="text-[10px] text-amber-300">${ph.hasItadHistory ? 'MIN. STORICO' : 'MIN. LOCALE'}</div>
+                    <div class="text-amber-200 font-black">${fmtPrice(ph.allTimeLow, ph.currency)}</div>
+                  </div>
+                `}
+              </div>
+              ${ph.isPartialHistory ? `<div class="rounded-lg px-2.5 py-2 bg-amber-950/35 border border-amber-400/35 text-[11px] font-mono text-amber-100/90">${ph.hasItadKey ? 'Storico parziale: nessun dato ITAD nella valuta corrente (tratti tratteggiati = dati mancanti).' : 'Storico parziale: configura la chiave gratuita IsThereAnyDeal in Negozi → Account & API sul PC per lo storico completo.'}${ph.currency === 'EUR' && ph.cheapSharkLowUsd ? ` Rif. CheapShark: ${fmtPrice(ph.cheapSharkLowUsd.price, 'USD')} USD (fuori serie €).` : ''}</div>` : ''}
+            ` : ''}
           </div>
 
           ${imgs.length ? `
@@ -609,12 +638,21 @@
           <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Offerte [${deals.length}]</div>
           <div class="grid grid-cols-2 gap-3">${deals.slice(0, 24).map(mCard).join('')}</div>
         </div>
-        ${st.storePlat !== 'all' && !st.catalog.storeOnly ? `
+        ${st.storePlat !== 'all' ? (st.catalog.storeOnly ? `
+          <div class="m-card p-3.5 space-y-1.5 border border-sky-400/35">
+            <div class="text-sm font-black uppercase text-white"><span class="gh-slash">///</span>Catalogo ${esc(st.storePlat)}</div>
+            <div class="text-xs font-mono text-white/70">${esc(st.catalog.capability?.sourceNote || 'Catalogo interno non disponibile via API pubblica: apri direttamente lo store ufficiale.')}</div>
+          </div>
+        ` : `
           <div class="space-y-2 pt-3 border-t border-violet-400/20">
-            <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Catalogo Completo</div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-sm font-black uppercase"><span class="gh-slash">///</span>Catalogo ${esc(st.catalog.totalHint || 'Completo')}</div>
+              ${st.catalog.capability?.mode === 'partial' ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-400/45 text-amber-200 text-[10px] font-mono">Parziale USD</span>` : ''}
+            </div>
+            ${st.catalog.capability?.mode === 'partial' && st.catalog.capability?.sourceNote ? `<div class="text-[11px] font-mono text-amber-100/80">${esc(st.catalog.capability.sourceNote)}</div>` : ''}
             <div class="grid grid-cols-2 gap-3">${st.catalog.items.slice(0, 24).map(mCard).join('')}</div>
           </div>
-        ` : ''}
+        `) : ''}
       </div>
     `;
   }
@@ -950,29 +988,41 @@
     const httpsUrl = c.httpsTailscaleUrl || c.lanUrl || c.localUrl || 'http://127.0.0.1:8430/mobile.html';
     const isNative = Boolean(window.GH_NATIVE_COMPANION || window.Capacitor);
     const savedServer = (() => { try { return localStorage.getItem('gh_server_url') || ''; } catch { return ''; } })();
-    const needsSetup = isNative && !savedServer;
+    const savedToken = (() => { try { return localStorage.getItem('gh_companion_token') || ''; } catch { return ''; } })();
+    const needsSetup = isNative && (!savedServer || !savedToken);
     return `
       <div class="space-y-4">
         ${isNative ? `
           <div class="m-card p-5 space-y-3.5 text-sm border border-violet-400/65 shadow-xl">
             <div class="space-y-1">
-              <div class="text-xs font-mono uppercase text-violet-300 tracking-widest">${needsSetup ? 'Primo Avvio · Configurazione' : 'Connessione PC'}</div>
+              <div class="text-xs font-mono uppercase text-violet-300 tracking-widest">${needsSetup ? 'Primo Avvio · Pairing Sicuro' : 'Connessione PC'}</div>
               <div class="text-lg font-black uppercase text-white"><span class="gh-slash">///</span>Collega il tuo PC GamesHub</div>
             </div>
             <p class="text-xs font-mono m-sub leading-relaxed">
-              Incolla l'indirizzo mostrato sul PC:
-              <br>• <strong class="text-emerald-300">Tailscale (ovunque):</strong> <code>https://nome-pc.ts.net:8443</code>
-              <br>• <strong class="text-sky-300">Wi-Fi casa:</strong> <code>http://192.168.1.x:8430</code>
+              Scansiona il <strong>QR Code</strong> in GamesHub PC → Sistema → Companion LAN, oppure incolla il link completo (contiene già URL e token):
+              <br>• <strong class="text-sky-300">Wi-Fi casa:</strong> <code>http://192.168.1.x:8430/mobile.html?token=...</code>
+              <br>• <strong class="text-emerald-300">Tailscale:</strong> <code>https://nome-pc.ts.net:8443/mobile.html?token=...</code>
             </p>
-            <input id="mServerUrlInput" type="url" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(st.serverUrlDraft !== undefined ? st.serverUrlDraft : savedServer)}" placeholder="https://nome-pc.ts.net:8443" class="w-full h-12 px-3.5 rounded-xl bg-black/65 border border-violet-400/45 text-sm font-mono text-white" />
+            <input id="mServerUrlInput" type="url" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(st.serverUrlDraft !== undefined ? st.serverUrlDraft : savedServer)}" placeholder="Link di pairing o URL del PC" class="w-full h-12 px-3.5 rounded-xl bg-black/65 border border-violet-400/45 text-sm font-mono text-white" />
+            <input id="mServerTokenInput" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(st.serverTokenDraft !== undefined ? st.serverTokenDraft : savedToken)}" placeholder="Token di pairing (automatico se incolli il link o usi il QR)" class="w-full h-12 px-3.5 rounded-xl bg-black/65 border border-violet-400/35 text-xs font-mono text-white" />
             ${st.connError ? `<div class="rounded-xl p-3 bg-rose-950/65 border border-rose-400/50 text-xs font-mono text-rose-100 break-words">${esc(st.connError)}</div>` : ''}
             ${st.connOkMsg ? `<div class="rounded-xl p-3 bg-emerald-950/65 border border-emerald-400/50 text-xs font-mono text-emerald-100">${esc(st.connOkMsg)}</div>` : ''}
+            ${st.qrScanning ? `
+              <div class="rounded-2xl overflow-hidden border border-violet-400/60 bg-black relative">
+                <video id="mQrVideo" playsinline muted autoplay class="w-full aspect-square object-cover block"></video>
+                <div class="absolute inset-0 pointer-events-none flex items-center justify-center">
+                  <div class="w-48 h-48 border-2 border-emerald-400/85 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"></div>
+                </div>
+                <button data-act="m-qr-stop" class="absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-black/80 border border-rose-400/60 text-rose-200 text-xs font-black uppercase">Chiudi</button>
+              </div>
+            ` : ''}
             <div class="flex gap-2">
               <button data-act="m-save-server-url" ${st.connTesting ? 'disabled' : ''} class="flex-1 gh-btn-primary py-3 text-sm uppercase font-black">${st.connTesting ? 'Verifica...' : 'Collega PC'}</button>
+              <button data-act="m-qr-scan" class="px-3.5 py-3 rounded-xl border border-violet-400/45 bg-violet-950/55 text-violet-100 text-xs font-black uppercase">QR</button>
               ${savedServer ? `<button data-act="m-clear-server-url" class="px-3.5 py-3 rounded-xl border border-rose-400/50 bg-rose-950/50 text-rose-200 text-xs font-black">✕</button>` : ''}
             </div>
             <p class="text-[11px] font-mono text-white/50 leading-relaxed">
-              🔒 Privacy: l'indirizzo resta salvato solo sul tuo telefono. Tutti i dati e gli account rimangono privati sul tuo PC.
+              🔒 Privacy: indirizzo e token restano salvati solo sul telefono. Chi non ha il token non può accedere al PC.
             </p>
           </div>
         ` : ''}
@@ -1041,8 +1091,20 @@
     if (!rootEl) return;
     const isNative = Boolean(window.GH_NATIVE_COMPANION || window.Capacitor);
     const savedBase = (typeof window.GH_GET_API_BASE === 'function') ? window.GH_GET_API_BASE() : '';
-    const offlineBanner = (st.offline && !(isNative && !savedBase))
-      ? `<div class="rounded-xl mb-3 px-3.5 py-2.5 bg-amber-950/65 border border-amber-400/50 text-xs font-mono text-amber-100 flex items-center justify-between gap-2"><span><strong>Modalità Offline</strong> · PC spento o S3${st.offlineAt ? ' · ' + new Date(st.offlineAt).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : ''}</span><button data-act="m-retry-sync" class="px-3 py-1 rounded-lg bg-amber-500/25 border border-amber-300/50 font-bold">↻</button></div>`
+    const savedTok = (typeof window.GH_GET_PAIRING_TOKEN === 'function') ? window.GH_GET_PAIRING_TOKEN() : '';
+    const offlineBanner = (st.offline && !(isNative && (!savedBase || !savedTok)))
+      ? (() => {
+          const isAuthErr = st.offlineCode === 'UNAUTHORIZED';
+          const isLanOff = st.offlineCode === 'LAN_DISABLED';
+          const boxCls = isAuthErr ? 'bg-rose-950/75 border-rose-400/60 text-rose-100' : 'bg-amber-950/65 border-amber-400/50 text-amber-100';
+          const title = isAuthErr
+            ? 'Token rifiutato (401)'
+            : (isLanOff ? 'LAN disattivata sul PC (403)' : 'Server non raggiungibile');
+          const detail = isAuthErr
+            ? 'Riaccoppia dal QR in PC → Sistema'
+            : (isLanOff ? 'Attiva LAN: ON su GamesHub PC' : (`PC spento, S3 o Wi-Fi diversa${st.offlineAt ? ' · ' + new Date(st.offlineAt).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : ''}`));
+          return `<div class="rounded-xl mb-3 px-3.5 py-2.5 border text-xs font-mono flex items-center justify-between gap-2 ${boxCls}"><span><strong>${title}</strong> · ${detail}</span><button data-act="${isAuthErr ? 'm-goto-pairing' : 'm-retry-sync'}" class="px-3 py-1 rounded-lg bg-white/15 border border-white/30 font-bold shrink-0">${isAuthErr ? 'Pairing' : '↻'}</button></div>`;
+        })()
       : '';
 
     let content = '';
@@ -1070,6 +1132,7 @@
     });
     bind('mStoreSearch', 'input', e => { st.storeQuery = e.target.value; });
     bind('mServerUrlInput', 'input', e => { st.serverUrlDraft = e.target.value; });
+    bind('mServerTokenInput', 'input', e => { st.serverTokenDraft = e.target.value; });
     bind('mStoreSearch', 'keydown', async e => {
       if (e.key === 'Enter') {
         if (st.storeQuery.trim().length >= 2) {
@@ -1119,8 +1182,17 @@
 
     destroyChart();
     if (st.tab === 'store' && st.detailItem && st.detailData?.priceHistory && window.GH_PRICE_CHART) {
+      const ph = st.detailData.priceHistory;
       const cEl = document.getElementById('mPriceChart');
-      if (cEl) st.chartCtrl = window.GH_PRICE_CHART.mount(cEl, st.detailData.priceHistory, { timeframe: st.chartTf });
+      const rEl = document.getElementById('mChartReadout');
+      if (cEl) {
+        st.chartCtrl = window.GH_PRICE_CHART.mount(cEl, ph, {
+          timeframe: st.chartTf,
+          onReadout: pt => {
+            if (rEl) rEl.textContent = window.GH_PRICE_CHART.formatReadout(pt, ph);
+          }
+        });
+      }
     }
   }
 
@@ -1389,10 +1461,29 @@
       toast(r?.ok ? `Avvio ${r.name} sul PC...` : (r?.error || 'Errore avvio'));
     } else if (act === 'm-save-server-url') {
       const inp = document.getElementById('mServerUrlInput');
-      const raw = normalizeServerUrl(inp ? inp.value : st.serverUrlDraft);
+      const tokInp = document.getElementById('mServerTokenInput');
+      const rawFull = String(inp ? inp.value : (st.serverUrlDraft || '')).trim();
+      let extractedToken = String(tokInp ? tokInp.value : (st.serverTokenDraft || '')).trim();
+      let rawBase = rawFull;
+      try {
+        const parsed = new URL(normalizeServerUrl(rawFull));
+        const qTok = parsed.searchParams.get('token');
+        if (qTok) extractedToken = qTok.trim();
+        parsed.search = '';
+        parsed.hash = '';
+        rawBase = parsed.toString();
+      } catch {}
+      const raw = normalizeServerUrl(rawBase);
       st.serverUrlDraft = raw;
+      st.serverTokenDraft = extractedToken;
       if (!raw || !/^https?:\/\/[^/]+/i.test(raw)) {
-        st.connError = 'Indirizzo non valido. Usa es. https://nome-pc.ts.net:8443 oppure http://192.168.1.x:8430';
+        st.connError = 'Indirizzo non valido. Incolla il link di pairing mostrato sul PC.';
+        st.connOkMsg = '';
+        render();
+        return;
+      }
+      if (!extractedToken) {
+        st.connError = 'Token di pairing mancante. Copia il link completo con ?token=... dal PC (Sistema → Companion LAN).';
         st.connOkMsg = '';
         render();
         return;
@@ -1402,26 +1493,45 @@
       st.connOkMsg = '';
       render();
       const test = typeof window.GH_TEST_SERVER === 'function'
-        ? await window.GH_TEST_SERVER(raw)
-        : { ok: true, url: raw, latencyMs: 0 };
+        ? await window.GH_TEST_SERVER(raw, extractedToken)
+        : { ok: true, url: raw, token: extractedToken, latencyMs: 0 };
       st.connTesting = false;
       if (!test || !test.ok) {
-        st.connError = `Impossibile collegarsi a ${raw}: ${(test && test.error) || 'errore sconosciuto'}. Controlla che GamesHub sia aperto sul PC e che Tailscale (o Wi-Fi casa) sia attivo.`;
+        st.connError = (test && test.error) || `Server non raggiungibile (${raw}).`;
         render();
         return;
       }
       try { localStorage.setItem('gh_server_url', test.url || raw); } catch {}
+      try {
+        if (typeof window.GH_SET_PAIRING_TOKEN === 'function') window.GH_SET_PAIRING_TOKEN(test.token || extractedToken);
+        else localStorage.setItem('gh_companion_token', test.token || extractedToken);
+      } catch {}
       st.connOkMsg = `✓ Connesso al PC (${test.latencyMs}ms)! Caricamento...`;
+      st.offline = false;
+      st.offlineCode = '';
       if (typeof window.GH_RECONNECT_EVENTS === 'function') window.GH_RECONNECT_EVENTS();
       st.tab = 'library';
       render();
       boot();
+    } else if (act === 'm-goto-pairing') {
+      st.tab = 'system';
+      render();
+    } else if (act === 'm-qr-stop') {
+      stopQrScanner();
+      render();
+    } else if (act === 'm-qr-scan') {
+      startQrScanner();
     } else if (act === 'm-clear-server-url') {
       try { localStorage.removeItem('gh_server_url'); } catch {}
+      try {
+        if (typeof window.GH_SET_PAIRING_TOKEN === 'function') window.GH_SET_PAIRING_TOKEN('');
+        else localStorage.removeItem('gh_companion_token');
+      } catch {}
       st.serverUrlDraft = '';
+      st.serverTokenDraft = '';
       st.connError = '';
       st.connOkMsg = '';
-      toast('Indirizzo PC rimosso');
+      toast('Indirizzo e token PC rimossi');
       render();
     } else if (act === 'm-update-check') {
       toast('Controllo aggiornamenti...');
@@ -1449,15 +1559,76 @@
     }
   });
 
+  let qrStream = null;
+  let qrRaf = null;
+  function stopQrScanner() {
+    st.qrScanning = false;
+    if (qrRaf) { cancelAnimationFrame(qrRaf); qrRaf = null; }
+    if (qrStream) {
+      try { qrStream.getTracks().forEach(t => t.stop()); } catch {}
+      qrStream = null;
+    }
+  }
+  async function startQrScanner() {
+    if (st.qrScanning) { stopQrScanner(); render(); return; }
+    if (typeof window.BarcodeDetector !== 'function' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      st.connError = 'Scanner QR integrato non supportato in questo browser: inquadra il QR con la fotocamera del telefono oppure incolla il link di pairing qui sopra.';
+      render();
+      return;
+    }
+    try {
+      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      st.qrScanning = true;
+      st.connError = '';
+      render();
+      const video = document.getElementById('mQrVideo');
+      if (!video) { stopQrScanner(); return; }
+      video.srcObject = qrStream;
+      await video.play().catch(() => {});
+      const tick = async () => {
+        if (!st.qrScanning || !video) return;
+        try {
+          const codes = await detector.detect(video);
+          if (codes && codes.length && codes[0].rawValue) {
+            const val = String(codes[0].rawValue).trim();
+            stopQrScanner();
+            st.serverUrlDraft = val;
+            try {
+              const p = new URL(normalizeServerUrl(val));
+              const qTok = p.searchParams.get('token');
+              if (qTok) st.serverTokenDraft = qTok.trim();
+            } catch {}
+            render();
+            const btn = document.querySelector('[data-act="m-save-server-url"]');
+            if (btn) btn.click();
+            return;
+          }
+        } catch {}
+        qrRaf = requestAnimationFrame(tick);
+      };
+      qrRaf = requestAnimationFrame(tick);
+    } catch (err) {
+      stopQrScanner();
+      st.connError = `Accesso fotocamera negato o non disponibile (${String((err && err.message) || 'permesso negato')}). Puoi inquadrare il QR con la fotocamera del telefono o incollare il link.`;
+      render();
+    }
+  }
+
   // Never rebuild DOM on telemetry tick — smooth 120Hz in-place patch!
   api.onTelemetry(t => patchLiveTelemetry(t));
 
   async function boot() {
     const isNative = Boolean(window.GH_NATIVE_COMPANION || window.Capacitor);
     const savedBase = (typeof window.GH_GET_API_BASE === 'function') ? window.GH_GET_API_BASE() : '';
-    if (isNative && !savedBase) {
+    const savedTok = (typeof window.GH_GET_PAIRING_TOKEN === 'function') ? window.GH_GET_PAIRING_TOKEN() : '';
+    if (isNative && (!savedBase || !savedTok)) {
       st.tab = 'system';
       st.offline = false;
+      st.offlineCode = '';
+      if (savedBase && !savedTok) {
+        st.connError = 'Token di pairing mancante: scansiona il QR o incolla il link completo da GamesHub PC → Sistema → Companion LAN.';
+      }
       render();
       return;
     }
@@ -1475,6 +1646,25 @@
       st.cloudStatus = cached.cloudStatus || null;
       st.offlineAt = cached.updatedAt || null;
       render();
+    }
+
+    // Diagnostic ping first so 401 (bad token) vs 403 (LAN disabled) vs unreachable are clearly distinguished
+    try {
+      await api.cmd('ping');
+    } catch (pingErr) {
+      const code = (pingErr && pingErr.code) || 'UNREACHABLE';
+      st.offline = true;
+      st.offlineCode = code;
+      st.offlineAt = cached?.updatedAt || null;
+      if (code === 'UNAUTHORIZED') {
+        st.connError = pingErr.message || 'Token rifiutato (401): riaccoppia il telefono con il QR o il nuovo link dal PC.';
+        if (isNative) st.tab = 'system';
+      } else if (code === 'LAN_DISABLED') {
+        st.connError = pingErr.message || 'Accesso LAN disattivato sul PC (403): attiva LAN: ON in GamesHub → Sistema.';
+        if (isNative) st.tab = 'system';
+      }
+      render();
+      return;
     }
 
     const [lib, tel, perif, acc, wl, feed, comp, profs, soc, mus, sp, cld, libMeta] = await Promise.all([
@@ -1495,13 +1685,16 @@
 
     if (!lib && !tel) {
       st.offline = true;
+      st.offlineCode = 'UNREACHABLE';
       st.offlineAt = cached?.updatedAt || null;
       render();
       return;
     }
 
     st.offline = false;
+    st.offlineCode = '';
     st.offlineAt = null;
+    st.connError = '';
     if (lib) { st.games = lib.games || []; st.platformSummary = lib.platformSummary || []; }
     if (tel) st.telemetry = tel;
     if (perif) st.peripherals = perif;

@@ -1,7 +1,7 @@
 (function () {
   const isEmbedded = window !== window.parent;
   const api = window.gameshub || (window.parent && window.parent.gameshub);
-  const TAB_ORDER = ['telemetry', 'fans', 'peripherals', 'social'];
+  const TAB_ORDER = ['telemetry', 'fans', 'peripherals', 'social', 'alerts'];
 
   let sleepArmed = false;
   let sleepTimer = null;
@@ -9,6 +9,13 @@
   let latestTelemetry = null;
   let latestPeripherals = null;
   let latestSocial = null;
+  let latestAlerts = { settings: { enabled: true, epicFreebies: true, wishlistDrops: true, driverUpdates: true, telegramConfigured: false, telegramChatId: '' }, items: [], unreadCount: 0, lastCheckAt: null };
+  let alertsStatusMsg = '';
+  let alertsStatusTone = 'emerald';
+  let alertsChecking = false;
+  let tgTokenDraft = '';
+  let tgChatDraft = '';
+  let tgGuideOpen = false;
   let latestGpu3D = null;
   let latestHud = { mode: 'off', position: 'top-left' };
   const HUD_POS_ORDER = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
@@ -28,6 +35,7 @@
   let lastCaseRenderKey = '';
   let lastPerifKey = '';
   let lastSocialKey = '';
+  let lastAlertsKey = '';
   let stepTimers = {};
   let lastStepAt = {};
   let pendingSteps = {};
@@ -68,9 +76,7 @@
     return 'gh-temp-ok';
   }
 
-  function esc(str) {
-    return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
+  const esc = window.GH_ESC || (str => String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
   function setText(id, val) {
     const el = document.getElementById(id);
@@ -115,7 +121,47 @@
     } else if (activeTab === 'social') {
       refreshSocial();
       pollTimer = setInterval(refreshSocial, 2500);
+    } else if (activeTab === 'alerts') {
+      refreshAlerts();
+      pollTimer = setInterval(refreshAlerts, 15000);
     }
+  }
+
+  function updateAlertsBadge(al) {
+    const badge = document.getElementById('ovAlertsBadge');
+    if (!badge) return;
+    const n = Number(al?.unreadCount || 0);
+    if (n > 0) {
+      badge.textContent = n > 99 ? '99+' : String(n);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  function setAlertsStatus(msg, tone = 'emerald') {
+    alertsStatusMsg = msg || '';
+    alertsStatusTone = tone;
+    const el = document.getElementById('ovAlertsStatus');
+    if (el) {
+      el.textContent = alertsStatusMsg;
+      el.className = alertsStatusMsg
+        ? `text-[10px] font-mono ${tone === 'rose' ? 'text-rose-300' : (tone === 'amber' ? 'text-amber-200' : 'text-emerald-300')}`
+        : 'hidden';
+    }
+  }
+
+  async function refreshAlerts() {
+    try {
+      if (!api || !api.cmd) return;
+      const data = await api.cmd('alertsGetState');
+      if (!data) return;
+      latestAlerts = data;
+      updateAlertsBadge(data);
+      const ae = document.activeElement;
+      if (ae && (ae.id === 'ovTgTokenInput' || ae.id === 'ovTgChatInput')) return;
+      renderAlerts(data);
+    } catch {}
   }
 
   async function refreshPeripherals() {
@@ -138,13 +184,15 @@
       telemetry: 'ovPaneTelemetry',
       fans: 'ovPaneFans',
       peripherals: 'ovPanePeripherals',
-      social: 'ovPaneSocial'
+      social: 'ovPaneSocial',
+      alerts: 'ovPaneAlerts'
     };
     const btns = {
       telemetry: 'ovTabBtnTelemetry',
       fans: 'ovTabBtnFans',
       peripherals: 'ovTabBtnPeripherals',
-      social: 'ovTabBtnSocial'
+      social: 'ovTabBtnSocial',
+      alerts: 'ovTabBtnAlerts'
     };
     TAB_ORDER.forEach(t => {
       const p = document.getElementById(panes[t]);
@@ -163,7 +211,8 @@
         telemetry: 'ovPaneTelemetry',
         fans: 'ovPaneFans',
         peripherals: 'ovPanePeripherals',
-        social: 'ovPaneSocial'
+        social: 'ovPaneSocial',
+        alerts: 'ovPaneAlerts'
       };
       const pane = document.getElementById(paneIds[activeTab]);
       const items = pane ? Array.from(pane.querySelectorAll('[data-ov-focus="1"]')) : [];
@@ -681,6 +730,116 @@
     }
   }
 
+  function renderAlerts(al, force = false) {
+    if (al) latestAlerts = al;
+    updateAlertsBadge(latestAlerts);
+    const box = document.getElementById('ovAlertsContent');
+    if (!box) return;
+    const stateObj = latestAlerts || { settings: {}, items: [], unreadCount: 0 };
+    const as = stateObj.settings || {};
+    const items = Array.isArray(stateObj.items) ? stateObj.items : [];
+    const unread = Number(stateObj.unreadCount || 0);
+
+    const structKey = JSON.stringify({
+      as,
+      unread,
+      tgGuideOpen,
+      alertsChecking,
+      alertsStatusMsg,
+      alertsStatusTone,
+      items: items.slice(0, 12).map(it => `${it.id || it.at}:${it.read ? 1 : 0}`)
+    });
+    if (!force && structKey === lastAlertsKey) return;
+    lastAlertsKey = structKey;
+
+    const aBtn = (key, lbl, val) => `
+      <button data-ov-focus="1" data-alert-toggle="${key}" data-val="${val ? '0' : '1'}" class="gh-cut-sm px-2.5 py-2 border text-[10px] font-black uppercase cursor-pointer text-left ${val ? 'border-emerald-400/70 bg-emerald-950/55 text-emerald-200' : 'border-violet-500/20 bg-violet-950/30 text-white/60'}">
+        <div class="text-[9px] font-mono opacity-75">${lbl}</div>
+        <div class="mt-0.5">${val ? 'ON' : 'OFF'}</div>
+      </button>
+    `;
+
+    const tgActiveCls = as.telegramConfigured ? 'text-emerald-300' : 'text-white/45';
+    const tgLabel = as.telegramConfigured ? `ATTIVO (${esc(as.telegramChatId)})` : 'NON CONFIG.';
+
+    box.innerHTML = `
+      <div class="gh-cut-md gh-corners p-3 bg-violet-950/25 border border-violet-500/25 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-black uppercase text-white flex items-center gap-1.5">
+            <span><span class="gh-slash">///</span>Notifiche Smart</span>
+            ${unread ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200 font-mono text-[9px]">${unread}</span>` : ''}
+          </div>
+          <span class="text-[9px] font-mono text-white/45">${stateObj.lastCheckAt ? `Check ${new Date(stateObj.lastCheckAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : 'Mai controllato'}</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button data-ov-focus="1" data-alert-check="1" ${alertsChecking ? 'disabled' : ''} class="gh-btn-tactical py-2 text-[10px] font-black uppercase cursor-pointer">${alertsChecking ? 'Controllo...' : 'Controlla Ora'}</button>
+          <button data-ov-focus="1" data-alert-test="1" class="gh-btn-primary py-2 text-[10px] font-black uppercase cursor-pointer">Test Notifica</button>
+        </div>
+
+        <div id="ovAlertsStatus" class="${alertsStatusMsg ? `text-[10px] font-mono ${alertsStatusTone === 'rose' ? 'text-rose-300' : (alertsStatusTone === 'amber' ? 'text-amber-200' : 'text-emerald-300')}` : 'hidden'}">${esc(alertsStatusMsg)}</div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          ${aBtn('enabled', 'Attive', as.enabled !== false)}
+          ${aBtn('epicFreebies', 'Epic Gratis', as.epicFreebies !== false)}
+          ${aBtn('wishlistDrops', 'Ribassi Wishlist', as.wishlistDrops !== false)}
+          ${aBtn('driverUpdates', 'Driver AMD', as.driverUpdates !== false)}
+        </div>
+      </div>
+
+      <div class="gh-cut-md gh-corners p-3 bg-violet-950/20 border border-sky-400/20 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+          <span class="text-white/70">Telegram Bot: <strong class="${tgActiveCls}">${tgLabel}</strong></span>
+          <button data-ov-focus="1" data-alert-tg-guide="1" class="text-violet-300 underline font-bold cursor-pointer">${tgGuideOpen ? 'Chiudi guida' : 'Come creare il Bot?'}</button>
+        </div>
+        ${tgGuideOpen ? `
+          <div class="gh-cut-sm p-2.5 bg-violet-950/35 border border-violet-400/30 space-y-1 font-mono text-[10px] text-white/80 leading-snug">
+            <div>1. Apri Telegram, cerca <strong>@BotFather</strong> e invia <code>/newbot</code>: scegli un nome e copia il <strong>Bot Token</strong>.</div>
+            <div>2. Apri la chat del tuo nuovo bot e premi <strong>Avvia</strong>.</div>
+            <div>3. Cerca <strong>@userinfobot</strong> su Telegram e premi Avvia: copia il numero <strong>Id</strong> (il tuo <strong>Chat ID</strong>).</div>
+            <div>4. Incolla entrambi i campi qui sotto, premi <strong>Salva Bot</strong> e poi <strong>Test Notifica</strong>.</div>
+            <button data-ov-focus="1" data-alert-open-url="https://t.me/BotFather" class="mt-1 gh-btn-tactical px-2.5 py-1 text-[9px] font-black uppercase cursor-pointer">Apri @BotFather ↗</button>
+          </div>
+        ` : ''}
+        <div class="space-y-1.5">
+          <input id="ovTgTokenInput" type="password" value="${esc(tgTokenDraft)}" placeholder="Bot Token (opzionale)" class="w-full px-2.5 py-1.5 gh-cut-sm bg-black/45 border border-violet-500/25 font-mono text-[11px] text-white focus:outline-none focus:border-violet-400" />
+          <div class="flex gap-1.5">
+            <input id="ovTgChatInput" type="text" value="${esc(tgChatDraft)}" placeholder="Chat ID" class="flex-1 min-w-0 px-2.5 py-1.5 gh-cut-sm bg-black/45 border border-violet-500/25 font-mono text-[11px] text-white focus:outline-none focus:border-violet-400" />
+            <button data-ov-focus="1" data-alert-save-tg="1" class="gh-btn-tactical px-3 py-1.5 text-[10px] font-black uppercase cursor-pointer shrink-0">Salva Bot</button>
+            ${as.telegramConfigured ? `<button data-ov-focus="1" data-alert-clear-tg="1" title="Rimuovi Bot Telegram" class="gh-cut-sm px-2.5 py-1.5 border border-rose-400/50 bg-rose-950/50 text-rose-200 font-black cursor-pointer shrink-0">✕</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="gh-cut-md gh-corners p-3 bg-violet-950/20 border border-violet-500/20 space-y-2">
+        <div class="flex items-center justify-between text-[10px] font-mono">
+          <span class="uppercase text-violet-200 font-bold">Ultimi Avvisi (${items.length})</span>
+          ${unread ? `<button data-ov-focus="1" data-alert-read="1" class="text-violet-300 underline font-bold cursor-pointer">Segna letti</button>` : `<span class="text-white/40">Tutto letto</span>`}
+        </div>
+        ${items.length ? `
+          <div class="space-y-1.5">
+            ${items.slice(0, 12).map(it => `
+              <div class="gh-cut-sm px-2.5 py-2 bg-black/40 border ${it.read ? 'border-violet-500/15 opacity-75' : 'border-amber-400/45'} space-y-0.5 font-mono text-[10px]">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-white truncate">${!it.read ? '<span class="text-amber-300 mr-1">●</span>' : ''}${esc(it.title)}</span>
+                  <span class="text-white/40 shrink-0">${it.at ? new Date(it.at).toLocaleDateString('it-IT') : ''}</span>
+                </div>
+                <div class="text-white/65 leading-snug">${esc(it.body)}</div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div class="text-[11px] font-mono text-white/45 py-2 text-center">Nessun avviso ancora. Premi <strong>Controlla Ora</strong> per verificare Epic Gratis, Wishlist e Driver AMD.</div>`}
+      </div>
+    `;
+
+    const tokEl = document.getElementById('ovTgTokenInput');
+    if (tokEl) tokEl.addEventListener('input', e => { tgTokenDraft = e.target.value; });
+    const chatEl = document.getElementById('ovTgChatInput');
+    if (chatEl) chatEl.addEventListener('input', e => { tgChatDraft = e.target.value; });
+
+    if (activeTab === 'alerts') applyFocus();
+  }
+
   function updateTelemetry(t) {
     if (!t) return;
     latestTelemetry = t;
@@ -944,6 +1103,8 @@
   document.getElementById('ovTabBtnFans').onclick = () => setTab('fans');
   document.getElementById('ovTabBtnPeripherals').onclick = () => setTab('peripherals');
   document.getElementById('ovTabBtnSocial').onclick = () => setTab('social');
+  const alertTabEl = document.getElementById('ovTabBtnAlerts');
+  if (alertTabEl) alertTabEl.onclick = () => setTab('alerts');
   document.getElementById('ovCloseBtn').onclick = () => api.toggleOverlay(false);
   document.getElementById('ovHideBtn').onclick = () => api.toggleOverlay(false);
   document.getElementById('ovBackdrop').onclick = () => api.toggleOverlay(false);
@@ -1167,7 +1328,86 @@
       return;
     }
     const mOpen = e.target.closest('[data-music-open]');
-    if (mOpen && api.cmd) { await api.cmd('musicOpen', { platformId: mOpen.dataset.musicOpen, target: 'auto' }); }
+    if (mOpen && api.cmd) { await api.cmd('musicOpen', { platformId: mOpen.dataset.musicOpen, target: 'auto' }); return; }
+
+    // Alerts / Notifiche Smart clicks
+    const alTog = e.target.closest('[data-alert-toggle]');
+    if (alTog && api.cmd) {
+      const r = await api.cmd('alertsUpdateSettings', { [alTog.dataset.alertToggle]: alTog.dataset.val === '1' }).catch(() => null);
+      if (r && r.state) {
+        renderAlerts(r.state);
+        setAlertsStatus('Preferenza salvata', 'emerald');
+      } else {
+        setAlertsStatus('Modifica consentita solo sull’app PC', 'rose');
+      }
+      return;
+    }
+    if (e.target.closest('[data-alert-tg-guide]')) {
+      tgGuideOpen = !tgGuideOpen;
+      renderAlerts(latestAlerts, true);
+      return;
+    }
+    const alUrl = e.target.closest('[data-alert-open-url]');
+    if (alUrl) {
+      const u = alUrl.dataset.alertOpenUrl;
+      if (api.openExternal) api.openExternal(u);
+      else window.open(u, '_blank', 'noopener');
+      return;
+    }
+    if (e.target.closest('[data-alert-save-tg]') && api.cmd) {
+      const r = await api.cmd('alertsUpdateSettings', { telegramToken: tgTokenDraft, telegramChatId: tgChatDraft }).catch(() => null);
+      if (r && r.state) {
+        tgTokenDraft = '';
+        tgChatDraft = '';
+        setAlertsStatus('Configurazione Telegram salvata', 'emerald');
+        renderAlerts(r.state, true);
+      } else {
+        setAlertsStatus('Salvataggio Telegram disponibile solo sull’app PC', 'rose');
+      }
+      return;
+    }
+    if (e.target.closest('[data-alert-clear-tg]') && api.cmd) {
+      const r = await api.cmd('alertsUpdateSettings', { clearTelegram: true }).catch(() => null);
+      if (r && r.state) {
+        setAlertsStatus('Bot Telegram rimosso', 'amber');
+        renderAlerts(r.state, true);
+      } else {
+        setAlertsStatus('Rimozione Telegram disponibile solo sull’app PC', 'rose');
+      }
+      return;
+    }
+    if (e.target.closest('[data-alert-read]') && api.cmd) {
+      const r = await api.cmd('alertsMarkRead').catch(() => null);
+      if (r && r.state) {
+        setAlertsStatus('Tutti gli avvisi segnati come letti', 'emerald');
+        renderAlerts(r.state, true);
+      }
+      return;
+    }
+    if (e.target.closest('[data-alert-check]') && api.cmd) {
+      alertsChecking = true;
+      setAlertsStatus('Controllo Epic Gratis, Wishlist e Driver AMD...', 'amber');
+      renderAlerts(latestAlerts, true);
+      const r = await api.cmd('alertsCheckNow').catch(() => null);
+      alertsChecking = false;
+      if (r && r.state) {
+        setAlertsStatus(`${r.addedCount || 0} nuovi avvisi trovati`, 'emerald');
+        renderAlerts(r.state, true);
+      } else {
+        setAlertsStatus('Errore durante il controllo avvisi', 'rose');
+        renderAlerts(latestAlerts, true);
+      }
+      return;
+    }
+    if (e.target.closest('[data-alert-test]') && api.cmd) {
+      const r = await api.cmd('alertsTest').catch(() => null);
+      if (r && r.ok) {
+        setAlertsStatus(r.telegramSent === true ? 'Test inviato (Windows + Telegram)!' : 'Test notifica Windows inviato!', 'emerald');
+      } else {
+        setAlertsStatus('Test notifica disponibile solo sull’app PC', 'rose');
+      }
+      return;
+    }
   });
 
   function stepFor(stepper, dir) {
@@ -1192,8 +1432,15 @@
   }
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') handleNavAction('b');
-    else if (e.key === 'q' || e.key === 'Q' || e.key === 'Tab') { e.preventDefault(); handleNavAction('lb'); }
+    const tag = document.activeElement && document.activeElement.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
+    if (e.key === 'Escape') {
+      if (isTyping) { document.activeElement.blur(); return; }
+      handleNavAction('b');
+      return;
+    }
+    if (isTyping) return;
+    if (e.key === 'q' || e.key === 'Q' || e.key === 'Tab') { e.preventDefault(); handleNavAction('lb'); }
     else if (e.key === 'e' || e.key === 'E') handleNavAction('rb');
     else if (e.key === 'ArrowUp') { e.preventDefault(); handleNavAction('up'); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); handleNavAction('down'); }
@@ -1210,7 +1457,7 @@
       else if (msg.type === 'gh-active-game') updateActiveGame(msg.data);
       else if (msg.type === 'gh-gamepad') handleNavAction(msg.action);
       else if (msg.type === 'gh-tab') setTab(msg.tab);
-      else if (msg.type === 'gh-opened') { applyFocus(); startTabPolling(); }
+      else if (msg.type === 'gh-opened') { applyFocus(); startTabPolling(); refreshAlerts(); }
     });
   } else {
     api.onGamepadAction(({ action }) => handleNavAction(action));
@@ -1223,7 +1470,10 @@
     updateTelemetry(t);
     updateActiveGame(lib && lib.activeGame);
     refreshGpu3D();
-    if (api.cmd) api.cmd('hudGetState').then(updateHudStrip).catch(() => {});
+    if (api.cmd) {
+      api.cmd('hudGetState').then(updateHudStrip).catch(() => {});
+      api.cmd('alertsGetState').then(al => { if (al) renderAlerts(al); }).catch(() => {});
+    }
     if (api.onHudMode) api.onHudMode(updateHudStrip);
     applyFocus();
   });

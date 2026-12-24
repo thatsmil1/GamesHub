@@ -55,6 +55,9 @@ jobs:
           if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
+          if ! grep -q 'android.permission.CAMERA' "$MANIFEST"; then
+            sed -i 's/<\/manifest>/    <uses-permission android:name="android.permission.CAMERA" \/>\n<\/manifest>/' "$MANIFEST"
+          fi
           mkdir -p android/app/src/main/res/mipmap-xxxhdpi
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
           cp ../assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png || true

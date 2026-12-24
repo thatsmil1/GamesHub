@@ -268,6 +268,16 @@ async function fetchSteamNews(appid) {
   }
 }
 
+const ITAD_SHOP_BY_PLATFORM = {
+  steam: 61,
+  epic: 16,
+  gog: 35,
+  ea: 52,
+  ubisoft: 62,
+  xbox: 48,
+  amazon: 15
+};
+
 async function fetchPriceHistoryAndOffers(input, deps) {
   const { store } = deps;
   const gameKey = makeGameKey(input);
@@ -275,6 +285,7 @@ async function fetchPriceHistoryAndOffers(input, deps) {
   const itadKey = String(cfg.apiKeys?.itad || '').trim();
   const baseCurrency = input.currency === 'USD' ? 'USD' : 'EUR';
   const now = Date.now();
+  const releaseTs = parseReleaseDateMs(input.releaseDate);
 
   const currentPrice = typeof input.price === 'number' ? input.price : 0;
   const regularPrice = typeof input.regularPrice === 'number' && input.regularPrice >= currentPrice ? input.regularPrice : currentPrice;
@@ -320,7 +331,13 @@ async function fetchPriceHistoryAndOffers(input, deps) {
       uuid = Array.isArray(sr) && sr[0]?.id ? sr[0].id : null;
     }
     if (!uuid) return [];
-    const hist = await fetchJson(`https://api.isthereanydeal.com/games/history/v2?id=${encodeURIComponent(uuid)}&country=IT&since=2020-01-01T00:00:00Z&key=${encodeURIComponent(itadKey)}`);
+    const minSince = Date.parse('2010-01-01T00:00:00Z');
+    const sinceTs = releaseTs
+      ? Math.max(minSince, releaseTs - 7 * 86400 * 1000)
+      : Date.parse('2015-01-01T00:00:00Z');
+    const sinceIso = new Date(sinceTs).toISOString();
+    const country = baseCurrency === 'USD' ? 'US' : 'IT';
+    const hist = await fetchJson(`https://api.isthereanydeal.com/games/history/v2?id=${encodeURIComponent(uuid)}&country=${country}&since=${encodeURIComponent(sinceIso)}&key=${encodeURIComponent(itadKey)}`);
     return Array.isArray(hist) ? hist : [];
   })() : Promise.resolve([]);
 
@@ -344,46 +361,87 @@ async function fetchPriceHistoryAndOffers(input, deps) {
     });
   }
 
-  let allTimeLow = currentPrice;
-  let allTimeLowAt = now;
-
-  // Add real ITAD multi-year history if available
+  // Parse real ITAD v2 history (handles both h.deal.price and legacy flat h.price)
+  const parsedItad = [];
   for (const h of itadHist) {
     const ts = h?.timestamp ? Date.parse(h.timestamp) : 0;
-    const p = Number(h?.price?.amount);
+    const dealObj = h?.deal || h || {};
+    const priceObj = dealObj.price || h?.price || null;
+    const regObj = dealObj.regular || h?.regular || null;
+    const p = Number(priceObj?.amount);
     if (!ts || Number.isNaN(p)) continue;
-    const reg = Number(h?.regular?.amount ?? p);
-    points.push({
+    const cur = String(priceObj?.currency || baseCurrency).toUpperCase();
+    if (cur !== baseCurrency) continue;
+    const reg = Number(regObj?.amount ?? p);
+    parsedItad.push({
       ts,
       price: p,
-      regular: reg,
-      cut: Number(h?.cut || 0),
-      store: h?.shop?.name || 'Store'
+      regular: Number.isNaN(reg) ? p : reg,
+      cut: Number(dealObj.cut ?? h?.cut ?? 0),
+      shopId: Number(h?.shop?.id || 0),
+      store: h?.shop?.name || 'Store',
+      kind: 'itad',
+      verified: true
     });
-    if (p < allTimeLow) {
-      allTimeLow = p;
-      allTimeLowAt = ts;
+  }
+
+  // Select a single consistent storefront timeline from ITAD to prevent multi-shop zigzags
+  let selectedItad = [];
+  if (parsedItad.length) {
+    const targetShopId = ITAD_SHOP_BY_PLATFORM[String(input.platformId || '').toLowerCase()] || (input.steamAppId ? 61 : 0);
+    const matchingShop = targetShopId ? parsedItad.filter(p => p.shopId === targetShopId) : [];
+    if (matchingShop.length) {
+      selectedItad = matchingShop;
+    } else {
+      const byShop = new Map();
+      for (const p of parsedItad) {
+        const key = p.shopId || p.store;
+        if (!byShop.has(key)) byShop.set(key, []);
+        byShop.get(key).push(p);
+      }
+      let bestList = [];
+      for (const list of byShop.values()) {
+        if (list.length > bestList.length) bestList = list;
+      }
+      selectedItad = bestList;
+    }
+    for (const p of selectedItad) {
+      points.push({
+        ts: p.ts,
+        price: p.price,
+        regular: p.regular,
+        cut: p.cut,
+        store: p.store,
+        kind: 'itad',
+        verified: true
+      });
     }
   }
 
-  // Add CheapShark real all-time low & multi-store offers
+  // Extract CheapShark USD historical low separately — NEVER mix USD into an EUR series!
+  let cheapSharkLowUsd = null;
   if (csData) {
     if (csData.cheapestPriceEver && csData.cheapestPriceEver.price !== undefined) {
       const atl = parseFloat(csData.cheapestPriceEver.price);
       const atlTs = Number(csData.cheapestPriceEver.date || 0) * 1000;
-      if (!Number.isNaN(atl) && atlTs > 0) {
-        if (!itadHist.length || atl < allTimeLow) {
-          allTimeLow = atl;
-          allTimeLowAt = atlTs;
-        }
-        points.push({
-          ts: atlTs,
+      if (!Number.isNaN(atl) && atl >= 0 && atlTs > 0) {
+        cheapSharkLowUsd = {
           price: atl,
-          regular: regularPrice || atl,
-          cut: regularPrice > 0 ? Math.max(0, Math.round((1 - atl / regularPrice) * 100)) : 0,
-          store: 'Minimo Storico',
-          kind: 'atl'
-        });
+          currency: 'USD',
+          date: atlTs,
+          store: 'CheapShark (USD)'
+        };
+        if (baseCurrency === 'USD') {
+          points.push({
+            ts: atlTs,
+            price: atl,
+            regular: regularPrice || atl,
+            cut: regularPrice > 0 ? Math.max(0, Math.round((1 - atl / regularPrice) * 100)) : 0,
+            store: 'Minimo Storico (CheapShark USD)',
+            kind: 'atl',
+            verified: true
+          });
+        }
       }
     }
     for (const d of (csData.deals || []).slice(0, 8)) {
@@ -407,44 +465,33 @@ async function fetchPriceHistoryAndOffers(input, deps) {
     }
   }
 
-  // Add local saved snapshots
+  // Add local saved snapshots (only matching currency so USD/EUR are never mixed)
   const localPts = store ? store.getPriceHistory(gameKey) : [];
-  for (const lp of localPts) {
+  const localPtsSameCurrency = localPts.filter(lp => !lp.currency || String(lp.currency).toUpperCase() === baseCurrency);
+  for (const lp of localPtsSameCurrency) {
     points.push({
       ts: lp.ts,
       price: lp.price,
       regular: lp.regular,
       cut: lp.cut,
-      store: lp.store || 'Snapshot',
-      kind: 'snapshot'
+      store: lp.store || 'Snapshot locale',
+      kind: 'snapshot',
+      verified: true
     });
-    if (lp.price < allTimeLow) {
-      allTimeLow = lp.price;
-      allTimeLowAt = lp.ts;
-    }
   }
 
-  // Day-1 All-Time baseline anchor from real release date
-  const releaseTs = parseReleaseDateMs(input.releaseDate);
-  if (regularPrice > 0) {
+  // Real Day-1 release anchor ONLY when an actual release date is known (never fabricate now - 365d)
+  if (regularPrice > 0 && releaseTs) {
     const earliest = points.length ? Math.min(...points.map(p => p.ts)) : now;
-    if (releaseTs && releaseTs < earliest) {
+    if (releaseTs < earliest) {
       points.push({
         ts: releaseTs,
         price: regularPrice,
         regular: regularPrice,
         cut: 0,
         store: `Day 1 · ${input.releaseDate}`,
-        kind: 'day1'
-      });
-    } else if (points.length < 3) {
-      points.push({
-        ts: now - 365 * 86400 * 1000,
-        price: regularPrice,
-        regular: regularPrice,
-        cut: 0,
-        store: 'Listino',
-        kind: 'day1'
+        kind: 'day1',
+        verified: true
       });
     }
   }
@@ -456,23 +503,52 @@ async function fetchPriceHistoryAndOffers(input, deps) {
     regular: regularPrice,
     cut: currentCut,
     store: input.storeName || input.platform || 'Attuale',
-    kind: 'current'
+    kind: 'current',
+    verified: true
   });
 
-  points.sort((a, b) => a.ts - b.ts);
+  const KIND_PRIORITY = { day1: 1, atl: 2, snapshot: 3, itad: 4, current: 5 };
+  points.sort((a, b) => a.ts - b.ts || (KIND_PRIORITY[a.kind] || 0) - (KIND_PRIORITY[b.kind] || 0));
   const deduped = [];
   for (const pt of points) {
     const prev = deduped[deduped.length - 1];
     if (prev && Math.abs(pt.ts - prev.ts) < 60000) {
-      deduped[deduped.length - 1] = pt;
+      const pPrev = KIND_PRIORITY[prev.kind] || 0;
+      const pCurr = KIND_PRIORITY[pt.kind] || 0;
+      if (pCurr >= pPrev) deduped[deduped.length - 1] = pt;
     } else {
       deduped.push(pt);
     }
   }
 
+  // Compute same-currency observed low (never polluted by USD CheapShark on EUR series)
+  let allTimeLow = currentPrice;
+  let allTimeLowAt = now;
+  let allTimeLowStore = input.storeName || input.platform || 'Attuale';
+  for (const pt of deduped) {
+    if (pt.kind === 'day1') continue;
+    if (pt.price < allTimeLow) {
+      allTimeLow = pt.price;
+      allTimeLowAt = pt.ts;
+      allTimeLowStore = pt.store || allTimeLowStore;
+    }
+  }
+
   storeOffers.sort((a, b) => a.price - b.price);
-  const hasFullHistory = Boolean(itadHist.length >= 4 || localPts.length >= 6);
-  const isPartialHistory = !hasFullHistory;
+  const hasItadKey = Boolean(itadKey);
+  const hasItadHistory = selectedItad.length > 0;
+  const hasFullHistory = hasItadHistory;
+  const isPartialHistory = !hasItadHistory;
+  const allTimeLowSource = hasItadHistory
+    ? 'itad'
+    : (baseCurrency === 'USD' && cheapSharkLowUsd && allTimeLow <= cheapSharkLowUsd.price + 0.001
+      ? 'cheapshark_usd'
+      : 'observed');
+  const allTimeLowInSeries = Boolean(
+    hasItadHistory ||
+    (baseCurrency === 'USD' && cheapSharkLowUsd) ||
+    (localPtsSameCurrency.length >= 2 && allTimeLow < currentPrice)
+  );
 
   return {
     gameKey,
@@ -481,17 +557,26 @@ async function fetchPriceHistoryAndOffers(input, deps) {
     regularPrice,
     allTimeLow,
     allTimeLowAt,
+    allTimeLowStore,
+    allTimeLowSource,
+    allTimeLowInSeries,
+    cheapSharkLowUsd,
     releaseDate: input.releaseDate || null,
     releaseTs: releaseTs || null,
+    hasItadKey,
+    hasItadHistory,
     hasFullHistory,
     isPartialHistory,
+    itadPointsCount: selectedItad.length,
     itadHistoryUrl: `https://isthereanydeal.com/search/?q=${encodeURIComponent(input.title || '')}`,
     points: deduped,
     storeOffers,
-    localPointsCount: localPts.length,
-    sourceLabel: itadHist.length
-      ? 'IsThereAnyDeal + GamesHub Live'
-      : 'Punti reali verificati (Day 1 · Minimo Storico · Oggi)'
+    localPointsCount: localPtsSameCurrency.length,
+    sourceLabel: hasItadHistory
+      ? `Storico completo IsThereAnyDeal (${selectedItad.length} rilevazioni · ${selectedItad[0].store})`
+      : (hasItadKey
+        ? 'Storico parziale (nessuno storico ITAD trovato per questo titolo · solo punti locali)'
+        : 'Storico parziale (senza chiave IsThereAnyDeal · solo punti reali disponibili)')
   };
 }
 
@@ -611,11 +696,29 @@ async function getGameDetails(input = {}, deps = {}) {
   const steamDetails = steamAppId ? await fetchSteamAppDetails(steamAppId) : null;
   const effectiveRelease = steamDetails?.releaseDate || input.releaseDate || null;
 
+  const useSteamPrice = Boolean(
+    steamDetails &&
+    typeof steamDetails.priceEur === 'number' &&
+    ((!input.price && !input.regularPrice && !steamDetails.isFree) ||
+      (input.platformId === 'steam' && input.price === undefined))
+  );
+  const priceInput = {
+    ...input,
+    steamAppId,
+    releaseDate: effectiveRelease,
+    ...(useSteamPrice ? {
+      price: steamDetails.priceEur,
+      regularPrice: steamDetails.regularEur ?? steamDetails.priceEur,
+      currency: 'EUR',
+      storeName: input.storeName || 'Steam'
+    } : {})
+  };
+
   const [reviewsRes, gogRevRes, newsRes, priceRes, friendsRes, playersRes] = await Promise.allSettled([
     steamAppId ? fetchSteamReviews(steamAppId, 'all') : Promise.resolve({ summary: null, reviews: [] }),
     input.gogId ? fetchGogReviews(input.gogId) : Promise.resolve({ summary: null, reviews: [] }),
     steamAppId ? fetchSteamNews(steamAppId) : Promise.resolve([]),
-    fetchPriceHistoryAndOffers({ ...input, steamAppId, releaseDate: effectiveRelease }, deps),
+    fetchPriceHistoryAndOffers(priceInput, deps),
     fetchFriendsForGame({ steamAppId, title: input.title }, deps),
     steamAppId ? fetchSteamCurrentPlayers(steamAppId) : Promise.resolve(0)
   ]);

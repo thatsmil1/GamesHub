@@ -439,7 +439,7 @@ window.GH_TABS.social = (function () {
               const dotCls = f.inGame ? 'bg-emerald-400' : (f.online ? 'bg-sky-400' : 'bg-white/25');
               const cardBorder = f.inGame ? 'border-emerald-400/35 bg-emerald-950/20' : (f.online ? 'border-sky-400/25 bg-violet-950/25' : 'border-violet-500/15 bg-black/35 opacity-75');
               return `
-                <div class="gh-cut-sm p-3 border ${cardBorder} flex items-center gap-3">
+                <div data-nav-focus="1" data-nav-key="friend:${escapeHtml(f.platform || '')}:${escapeHtml(String(f.id || f.name || ''))}" tabindex="-1" class="gh-cut-sm p-3 border ${cardBorder} flex items-center gap-3 outline-none">
                   <div class="relative shrink-0">
                     ${f.avatar
                       ? `<img src="${escapeHtml(f.avatar)}" alt="${escapeHtml(f.name)}" class="w-11 h-11 rounded-full object-cover border border-white/15 bg-black/50" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />

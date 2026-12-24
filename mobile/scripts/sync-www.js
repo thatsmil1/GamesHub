@@ -45,6 +45,7 @@ fs.writeFileSync(path.join(WWW, 'tailwind.css'), css, 'utf8');
 copyFile(path.join(SRC, 'preview-shim.js'), path.join(WWW, 'preview-shim.js'));
 copyFile(path.join(SRC, 'mobile.js'), path.join(WWW, 'mobile.js'));
 copyFile(path.join(SRC, 'manifest.json'), path.join(WWW, 'manifest.json'));
+copyFile(path.join(SRC, 'shared', 'esc.js'), path.join(WWW, 'shared', 'esc.js'));
 copyFile(path.join(SRC, 'shared', 'platforms.js'), path.join(WWW, 'shared', 'platforms.js'));
 copyFile(path.join(SRC, 'shared', 'price-chart.js'), path.join(WWW, 'shared', 'price-chart.js'));
 copyDir(ASSETS, path.join(WWW, 'assets'));

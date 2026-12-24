@@ -184,7 +184,8 @@ body.gh-overlay-body {
   box-shadow: 0 0 28px -6px var(--gh-glow);
   transition: transform 0.14s ease, filter 0.14s ease;
 }
-.gh-btn-primary:hover { transform: translateY(-1px) scale(1.02); filter: brightness(1.08); }
+/* Hover effects are suppressed while the D-Pad drives the UI (body.gh-pad-mode). */
+body:not(.gh-pad-mode) .gh-btn-primary:hover { transform: translateY(-1px) scale(1.02); filter: brightness(1.08); }
 
 .gh-btn-tactical {
   background: rgba(139, 92, 246, 0.08);
@@ -192,7 +193,7 @@ body.gh-overlay-body {
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
   transition: background 0.16s ease, border-color 0.16s ease;
 }
-.gh-btn-tactical:hover {
+body:not(.gh-pad-mode) .gh-btn-tactical:hover {
   background: rgba(139, 92, 246, 0.16);
   border-color: color-mix(in srgb, var(--gh-accent) 65%, rgba(167,139,250,0.3));
 }
@@ -225,7 +226,7 @@ body.gh-overlay-body {
               box-shadow 0.26s ease;
   will-change: transform;
 }
-.gh-cover-card:hover,
+body:not(.gh-pad-mode) .gh-cover-card:hover,
 .gh-cover-card.gh-kbd-focus {
   transform: translateY(-5px) scale(1.06);
   z-index: 20;
@@ -242,7 +243,7 @@ body.gh-overlay-body {
 .gh-cover-img {
   transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), filter 0.26s ease;
 }
-.gh-cover-card:hover .gh-cover-img,
+body:not(.gh-pad-mode) .gh-cover-card:hover .gh-cover-img,
 .gh-cover-card.gh-kbd-focus .gh-cover-img {
   transform: scale(1.045);
   filter: contrast(1.05) brightness(1.06);
@@ -267,7 +268,7 @@ body.gh-overlay-body {
   pointer-events: none;
   z-index: 4;
 }
-.gh-cover-card:hover .gh-cover-sweep,
+body:not(.gh-pad-mode) .gh-cover-card:hover .gh-cover-sweep,
 .gh-cover-card.gh-kbd-focus .gh-cover-sweep {
   animation: ghSweepLR 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -284,7 +285,7 @@ body.gh-overlay-body {
   z-index: 5;
   pointer-events: none;
 }
-.gh-cover-card:hover .gh-cover-led,
+body:not(.gh-pad-mode) .gh-cover-card:hover .gh-cover-led,
 .gh-cover-card.is-on .gh-cover-led,
 .gh-cover-card.gh-kbd-focus .gh-cover-led {
   transform: scaleX(1);
@@ -294,11 +295,23 @@ body.gh-overlay-body {
   transform: scale(1.045) translateY(-1px) !important;
   box-shadow: inset 0 0 0 2.5px #FFFFFF, inset 0 0 18px rgba(167, 139, 250, 0.55) !important;
   filter: brightness(1.18) !important;
+  opacity: 1 !important;
+  scroll-margin-block: 28px;
   z-index: 15;
 }
 .gh-btn-primary.gh-pad-focus {
   box-shadow: inset 0 0 0 3px #FFFFFF, inset 0 0 18px rgba(255, 255, 255, 0.45) !important;
   filter: brightness(1.14) !important;
+}
+
+/* Suppress residual Tailwind utility hovers while D-Pad drives the UI */
+body.gh-pad-mode .gh-cover-card:not(.gh-kbd-focus):not(.gh-pad-focus):hover,
+body.gh-pad-mode button:not(.gh-pad-focus):hover,
+body.gh-pad-mode button:not(.gh-pad-focus):hover img,
+body.gh-pad-mode [data-nav-focus="1"]:not(.gh-pad-focus):hover {
+  transform: none !important;
+  filter: none !important;
+  text-decoration: none !important;
 }
 
 .gh-led-bar { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; height: 8px; }
@@ -313,7 +326,7 @@ body.gh-overlay-body {
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
   position: relative; overflow: hidden; cursor: pointer;
 }
-.gh-tile:hover { background: rgba(139, 92, 246, 0.12); transform: translateY(-1px); }
+body:not(.gh-pad-mode) .gh-tile:hover { background: rgba(139, 92, 246, 0.12); transform: translateY(-1px); }
 .gh-tile.active {
   background: color-mix(in srgb, var(--gh-accent) 14%, rgba(12, 8, 22, 0.94));
   border-color: color-mix(in srgb, var(--gh-accent) 68%, rgba(167,139,250,0.22));

@@ -17,6 +17,8 @@ const {
 } = require('electron');
 
 const store = require('./store');
+const logger = require('./logger');
+const { resolveAllowedMediaFile } = require('./safe-media');
 const gamebar = require('./gamebar');
 const telemetry = require('./telemetry');
 const audioClient = require('./audio-client');
@@ -194,7 +196,18 @@ function getWindowHwnd(win) {
 const APP_ROOT = path.resolve(__dirname, '..', '..');
 const ICON_PATH = path.join(APP_ROOT, 'assets', 'icon.png');
 const RENDERER_DIR = path.join(APP_ROOT, 'src', 'renderer');
-const previewServer = new PreviewServer(APP_ROOT);
+const previewServer = new PreviewServer(APP_ROOT, {
+  dataDir: store.DATA_DIR,
+  store,
+  getCurrentLibrary: () => currentLibrary
+});
+
+process.on('uncaughtException', err => {
+  logger.error('main', 'Uncaught exception', err);
+});
+process.on('unhandledRejection', reason => {
+  logger.error('main', 'Unhandled rejection', reason instanceof Error ? reason : String(reason));
+});
 
 // Register custom asset scheme before app ready
 protocol.registerSchemesAsPrivileged([
@@ -289,7 +302,7 @@ function createHudWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
   hudWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -385,7 +398,7 @@ function createMainWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -444,7 +457,7 @@ function createOverlayWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -742,7 +755,7 @@ function registerIpc() {
     return await gamebar.setSteamOverlayDisabled(Boolean(disabled));
   });
 
-  ipcMain.handle('settings:update', (_e, patch) => {
+  ipcMain.handle('settings:update', async (_e, patch) => {
     if (typeof patch.replaceGameBar === 'boolean') {
       gamebar.setReplaceGameBar(patch.replaceGameBar, store);
     }
@@ -751,16 +764,20 @@ function registerIpc() {
       store.saveConfig({ autoStart: patch.autoStart });
     }
     const safePatch = {};
-    for (const key of ['inputMode', 'hwProfile', 'startFullscreen', 'uiSounds', 'casaHubLightSync']) {
+    for (const key of ['inputMode', 'hwProfile', 'startFullscreen', 'uiSounds', 'casaHubLightSync', 'companionLanEnabled']) {
       if (patch[key] !== undefined) safePatch[key] = patch[key];
     }
     if (Object.keys(safePatch).length) store.saveConfig(safePatch);
+    if (typeof patch.companionLanEnabled === 'boolean') {
+      await previewServer.restartAsync(undefined, { lanEnabled: patch.companionLanEnabled });
+    }
 
     return {
       ...store.getConfig(),
       gameBarStatus: gamebar.getGameBarStatus(),
       autoStartActive: gamebar.getAutoStartStatus(),
-      xinputAvailable: xinputMonitor ? xinputMonitor.available : false
+      xinputAvailable: xinputMonitor ? xinputMonitor.available : false,
+      companionStatus: previewServer.getStatus()
     };
   });
 
@@ -860,18 +877,39 @@ function registerIpc() {
 app.on('second-instance', () => showMainWindow());
 
 app.whenReady().then(() => {
-  // Secure gh-asset:// protocol for local/cached cover images
+  // Secure gh-asset:// protocol for local/cached cover images (validated roots + image extensions)
   protocol.handle('gh-asset', request => {
     try {
       const u = new URL(request.url);
       if (u.hostname !== 'local') return new Response('Forbidden', { status: 403 });
-      const rawPath = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
-      if (!rawPath || !fs.existsSync(rawPath)) return new Response('Not found', { status: 404 });
-      const ext = path.extname(rawPath).toLowerCase();
-      const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-      const data = fs.readFileSync(rawPath);
+      let rawPath = '';
+      try {
+        rawPath = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
+      } catch {
+        return new Response('Not found', { status: 404 });
+      }
+      const allowedFile = resolveAllowedMediaFile(rawPath, {
+        appRoot: APP_ROOT,
+        store,
+        getCurrentLibrary: () => currentLibrary
+      });
+      if (!allowedFile) {
+        logger.warn('gh-asset', `Accesso media bloccato: ${rawPath.slice(0, 120)}`);
+        return new Response('Not found', { status: 404 });
+      }
+      const ext = path.extname(allowedFile).toLowerCase();
+      const mimeMap = {
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.avif': 'image/avif',
+        '.bmp': 'image/bmp'
+      };
+      const mime = mimeMap[ext] || 'image/jpeg';
+      const data = fs.readFileSync(allowedFile);
       return new Response(data, { headers: { 'Content-Type': mime } });
-    } catch {
+    } catch (err) {
+      logger.error('gh-asset', 'Errore caricamento risorsa locale', err);
       return new Response('Error', { status: 500 });
     }
   });
@@ -980,11 +1018,15 @@ app.whenReady().then(() => {
     Notification,
     dialog,
     getHudState,
-    applyHudState
+    applyHudState,
+    getCompanionStatus: opts => previewServer.getStatus(opts),
+    getCompanionToken: () => previewServer.getToken(),
+    regenerateCompanionToken: () => previewServer.regenerateToken(),
+    ensureCompanionFirewall: () => previewServer.ensureFirewallRule()
   };
   cmdHandlers.registerCommands(ipcMain, previewHandlers, sharedDeps);
   previewServer.onSpotifyCallback = (code, state, error) => spotifyConnect.handleCallback(code, state, error, sharedDeps);
-  previewServer.start(previewHandlers);
+  previewServer.start(previewHandlers, { lanEnabled: Boolean(cfg.companionLanEnabled) });
   createMainWindow();
   createOverlayWindow();
   createTray();

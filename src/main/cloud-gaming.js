@@ -43,22 +43,26 @@ function getTailscaleMagicDns() {
 function getHostIps() {
   const nets = os.networkInterfaces();
   let lanIp = null;
+  let fallbackLanIp = null;
   let tailscaleIp = null;
-  for (const list of Object.values(nets)) {
+  const virtualRe = /vEthernet|WSL|VirtualBox|VMware|Docker|Hyper-V|Loopback|Npcap|Bluetooth|Tailscale/i;
+  for (const [iface, list] of Object.entries(nets)) {
+    const isVirtual = virtualRe.test(iface);
     for (const info of (list || [])) {
       if (!info || info.internal || info.family !== 'IPv4') continue;
       const ip = info.address;
       const m = ip.match(/^100\.(\d+)\./);
       if (m && Number(m[1]) >= 64 && Number(m[1]) <= 127 && !tailscaleIp) {
         tailscaleIp = ip;
-      } else if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip) && !lanIp) {
-        lanIp = ip;
+      } else if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip)) {
+        if (!isVirtual && !lanIp) lanIp = ip;
+        else if (!fallbackLanIp) fallbackLanIp = ip;
       }
     }
   }
   return {
     hostname: os.hostname(),
-    lanIp,
+    lanIp: lanIp || fallbackLanIp,
     tailscaleIp,
     tailscaleDns: getTailscaleMagicDns()
   };

@@ -21,6 +21,32 @@ window.GH_TABS.store = (function () {
 
   const TARGET_PRICE_STEPS = [null, 30, 20, 15, 10, 5];
 
+  const DEFAULT_CATALOG_ORDER = ['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'battlenet', 'amazon'];
+  const DEFAULT_CATALOG_CATEGORIES = [
+    { id: 'all', label: 'Tutti i generi' },
+    { id: 'action', label: 'Azione' },
+    { id: 'rpg', label: 'GDR / RPG' },
+    { id: 'adventure', label: 'Avventura' },
+    { id: 'shooter', label: 'Sparatutto' },
+    { id: 'strategy', label: 'Strategia' },
+    { id: 'simulation', label: 'Simulazione' },
+    { id: 'racing', label: 'Corse' },
+    { id: 'sports', label: 'Sport' },
+    { id: 'indie', label: 'Indie' },
+    { id: 'horror', label: 'Horror' },
+    { id: 'coop', label: 'Co-op' },
+    { id: 'fighting', label: 'Picchiaduro' },
+    { id: 'platformer', label: 'Platform' },
+    { id: 'free', label: 'Gratis / F2P' }
+  ];
+  const SORT_LABELS = {
+    popular: 'Popolari',
+    price_asc: 'Prezzo ↑',
+    price_desc: 'Prezzo ↓',
+    new: 'Novità',
+    cut: 'Sconto %'
+  };
+
   const st = {
     subView: 'deals',
     platformFilter: 'all',
@@ -28,7 +54,24 @@ window.GH_TABS.store = (function () {
     upcomingFilter: 'all',
     priceMin: '',
     priceMax: '',
-    catalog: { platformId: null, sort: 'popular', page: 0, items: [], hasMore: false, loading: false, totalHint: '', storeOnly: false },
+    catalogMeta: null,
+    catalog: {
+      platformId: 'steam',
+      sort: 'popular',
+      category: 'all',
+      onSaleOnly: false,
+      pricePreset: 'all',
+      priceMin: '',
+      priceMax: '',
+      page: 0,
+      items: [],
+      hasMore: false,
+      loading: false,
+      totalHint: '',
+      storeOnly: false,
+      capability: null,
+      error: null
+    },
     query: '',
     searchResults: null,
     searching: false,
@@ -203,33 +246,95 @@ window.GH_TABS.store = (function () {
             <div class="hidden w-full h-full items-center justify-center bg-[#0D0918] text-xs font-black uppercase text-white/60 p-3 text-center">${escapeHtml(item.title)}</div>`;
   }
 
-  async function loadPlatformCatalog(ctx, platformId, { append = false, sort = st.catalog.sort } = {}) {
-    if (!platformId || platformId === 'all') return;
-    const nextPage = append ? st.catalog.page + 1 : 0;
-    st.catalog = { ...st.catalog, platformId, sort, loading: true, page: append ? st.catalog.page : 0, items: append ? st.catalog.items : [] };
-    if (ctx.state.activeTab === 'store' && !ctx.state.showGameDetail) ctx.render();
+  async function loadCatalogMeta(ctx) {
+    if (st.catalogMeta) return st.catalogMeta;
     try {
-      const res = await ctx.api.cmd('storeGetPlatformCatalog', { platformId, page: nextPage, sort });
-      if (st.platformFilter !== platformId) return;
+      const meta = await ctx.api.cmd('storeGetCatalogMeta');
+      if (meta && meta.ok) {
+        st.catalogMeta = meta;
+        if (ctx.state.activeTab === 'store' && !ctx.state.showGameDetail) ctx.render();
+      }
+    } catch {}
+    return st.catalogMeta;
+  }
+
+  function getCatalogCapability(platformId) {
+    if (st.catalog.platformId === platformId && st.catalog.capability) return st.catalog.capability;
+    return (st.catalogMeta && st.catalogMeta.platforms && st.catalogMeta.platforms[platformId]) || null;
+  }
+
+  async function loadPlatformCatalog(ctx, platformId, opts = {}) {
+    if (!platformId || platformId === 'all') return;
+    const cap = (st.catalogMeta && st.catalogMeta.platforms && st.catalogMeta.platforms[platformId]) || null;
+    const switchingPlat = st.catalog.platformId !== platformId;
+    const append = Boolean(opts.append) && !switchingPlat;
+    const rawSort = opts.sort !== undefined ? opts.sort : (switchingPlat ? 'popular' : st.catalog.sort);
+    const sort = cap && Array.isArray(cap.supportedSorts) && cap.supportedSorts.length && !cap.supportedSorts.includes(rawSort)
+      ? cap.supportedSorts[0]
+      : rawSort;
+    const rawCat = opts.category !== undefined ? opts.category : (switchingPlat ? 'all' : st.catalog.category);
+    const category = cap && cap.supportsCategories && cap.supportedCategories.includes(rawCat)
+      ? rawCat
+      : (cap ? 'all' : rawCat);
+    const onSaleOnly = opts.onSaleOnly !== undefined ? Boolean(opts.onSaleOnly) : (switchingPlat ? false : Boolean(st.catalog.onSaleOnly));
+    const nextPage = append ? st.catalog.page + 1 : 0;
+
+    st.catalog = {
+      ...st.catalog,
+      platformId,
+      sort,
+      category,
+      onSaleOnly,
+      loading: true,
+      error: null,
+      page: append ? st.catalog.page : 0,
+      items: append ? st.catalog.items : [],
+      capability: cap || (switchingPlat ? null : st.catalog.capability)
+    };
+    if (ctx.state.activeTab === 'store' && !ctx.state.showGameDetail) ctx.render();
+
+    try {
+      const res = await ctx.api.cmd('storeGetPlatformCatalog', { platformId, page: nextPage, sort, category, onSaleOnly });
+      if (st.catalog.platformId !== platformId || st.catalog.category !== category || st.catalog.sort !== sort || st.catalog.onSaleOnly !== onSaleOnly) return;
       if (res && res.ok) {
         st.catalog = {
+          ...st.catalog,
           platformId,
           sort,
+          category: res.category || category,
+          onSaleOnly,
           page: res.page || 0,
           items: append ? [...st.catalog.items, ...(res.items || [])] : (res.items || []),
           hasMore: Boolean(res.hasMore),
           totalHint: res.totalHint || '',
           storeOnly: Boolean(res.storeOnly),
+          capability: res.capability || cap || null,
+          error: null,
           loading: false
         };
       } else {
         st.catalog.loading = false;
+        st.catalog.error = (res && res.error) || 'Errore caricamento catalogo';
       }
-    } catch {
+    } catch (err) {
       st.catalog.loading = false;
+      st.catalog.error = err?.message || 'Errore di rete';
     } finally {
       if (ctx.state.activeTab === 'store' && !ctx.state.showGameDetail) ctx.render();
     }
+  }
+
+  function matchesCatalogPrice(item) {
+    const p = Number(item.price || 0);
+    if (st.catalog.pricePreset === 'free' && p > 0) return false;
+    if (st.catalog.pricePreset === 'under10' && !(p > 0 && p <= 10)) return false;
+    if (st.catalog.pricePreset === 'under20' && !(p > 0 && p <= 20)) return false;
+    if (st.catalog.pricePreset === 'under40' && !(p > 0 && p <= 40)) return false;
+    const minV = st.catalog.priceMin !== '' ? Number(st.catalog.priceMin) : null;
+    const maxV = st.catalog.priceMax !== '' ? Number(st.catalog.priceMax) : null;
+    if (minV !== null && !Number.isNaN(minV) && p < minV) return false;
+    if (maxV !== null && !Number.isNaN(maxV) && p > maxV) return false;
+    return true;
   }
 
   function matchesPriceRange(item) {
@@ -272,6 +377,7 @@ window.GH_TABS.store = (function () {
         </div>
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <button data-action="store-sub" data-sub="deals" class="gh-cut-sm px-3.5 py-2 border font-black uppercase cursor-pointer ${tabCls('deals')}">Offerte &amp; Vetrina</button>
+          <button data-action="store-sub" data-sub="catalog" class="gh-cut-sm px-3.5 py-2 border font-black uppercase cursor-pointer ${tabCls('catalog')}">Cataloghi Store</button>
           <button data-action="store-sub" data-sub="upcoming" class="gh-cut-sm px-3.5 py-2 border font-black uppercase cursor-pointer ${tabCls('upcoming')}">Prossime Uscite</button>
           <button data-action="store-sub" data-sub="wishlist" class="relative gh-cut-sm px-3.5 py-2 border font-black uppercase cursor-pointer ${tabCls('wishlist')}">
             Wishlist ${wlCount ? `[${wlCount}]` : ''}
@@ -376,6 +482,250 @@ window.GH_TABS.store = (function () {
     `;
   }
 
+  function renderCatalogLauncherGrid(ctx, { compact = false } = {}) {
+    const { escapeHtml, platforms } = ctx;
+    const order = (st.catalogMeta && st.catalogMeta.platformOrder) || DEFAULT_CATALOG_ORDER;
+    const allPlats = getPlatforms();
+    const platList = order.map(id => allPlats.find(p => p.id === id)).filter(Boolean);
+
+    if (compact) {
+      return `
+        <section class="gh-panel gh-cut-md p-3.5 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-black uppercase tracking-wider text-white"><span class="gh-slash">///</span>Cataloghi Completi per Piattaforma</div>
+            <span class="text-[10px] font-mono text-white/50">Scegli uno store per sfogliare il catalogo con filtri genere e prezzo</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+            ${platList.map(p => {
+              const b = platforms.PLATFORM_BRAND[p.brandKey] || platforms.PLATFORM_BRAND.Local;
+              const cap = getCatalogCapability(p.id);
+              const mode = cap ? cap.mode : (['steam', 'gog', 'xbox'].includes(p.id) ? 'full' : (['epic', 'ubisoft'].includes(p.id) ? 'partial' : 'store_only'));
+              const subTxt = mode === 'full' ? 'Generi' : (mode === 'partial' ? 'Parziale' : 'Esterno');
+              const subCls = mode === 'full' ? 'text-emerald-300' : (mode === 'partial' ? 'text-amber-200' : 'text-white/45');
+              return `
+                <button data-action="cat-open-plat" data-plat="${p.id}" style="border-color:${b.border}; background:rgba(12,9,20,0.78);" class="relative gh-cut-sm px-2.5 py-2 border flex items-center gap-2 text-left hover:border-violet-400 cursor-pointer min-w-0">
+                  <span class="shrink-0" style="color:${b.color};">${platforms.platformLogoSvg(p.brandKey, 16)}</span>
+                  <span class="min-w-0">
+                    <span class="block text-[11px] font-black uppercase text-white truncate">${escapeHtml(p.name.replace(/\s+(Games|App|Gaming)$/i, ''))}</span>
+                    <span class="block text-[9px] font-mono ${subCls} truncate">${subTxt}</span>
+                  </span>
+                  ${p.linked ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute top-1.5 right-1.5"></span>` : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    return `
+      <section class="gh-panel gh-cut-md gh-corners p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-black uppercase tracking-wider text-white"><span class="gh-slash">///</span>Scegli Piattaforma Catalogo</h2>
+            <p class="text-[11px] font-mono text-white/55 mt-0.5">Steam, GOG e Xbox offrono catalogo interno con filtri genere; Epic e Ubisoft indice parziale CheapShark; EA, Battle.net e Amazon aprono lo store ufficiale.</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          ${platList.map(p => {
+            const b = platforms.PLATFORM_BRAND[p.brandKey] || platforms.PLATFORM_BRAND.Local;
+            const cap = getCatalogCapability(p.id);
+            const active = st.catalog.platformId === p.id;
+            const mode = cap ? cap.mode : (['steam', 'gog', 'xbox'].includes(p.id) ? 'full' : (['epic', 'ubisoft'].includes(p.id) ? 'partial' : 'store_only'));
+            const badgeText = cap ? cap.badge : (mode === 'full' ? 'Catalogo + Generi' : (mode === 'partial' ? 'Parziale (USD)' : 'Solo Store esterno'));
+            const badgeCls = mode === 'full'
+              ? 'border-emerald-400/50 bg-emerald-950/50 text-emerald-200'
+              : (mode === 'partial'
+                ? 'border-amber-400/50 bg-amber-950/50 text-amber-200'
+                : 'border-white/15 bg-white/5 text-white/60');
+            const style = active
+              ? `border-color:${b.color}; background:${b.bg}; box-shadow:0 0 18px -6px ${b.glow};`
+              : `border-color:${b.border}; background:rgba(12,9,20,0.72);`;
+            return `
+              <button data-action="cat-open-plat" data-plat="${p.id}" style="${style}" class="relative gh-cut-sm p-3 border flex flex-col gap-2 text-left cursor-pointer transition-colors">
+                <div class="flex items-center justify-between gap-2 w-full">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="shrink-0" style="color:${b.color};">${platforms.platformLogoSvg(p.brandKey, 18)}</span>
+                    <span class="text-xs font-black uppercase text-white truncate">${escapeHtml(p.name)}</span>
+                  </div>
+                  ${p.linked ? `<span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="Account collegato"></span>` : ''}
+                </div>
+                <span class="gh-cut-sm px-2 py-0.5 border text-[9px] font-mono font-bold uppercase w-fit ${badgeCls}">${escapeHtml(badgeText)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  function renderCatalogView(ctx) {
+    const { escapeHtml, platforms } = ctx;
+    const activePlat = findPlat(st.catalog.platformId || 'steam');
+    const cap = getCatalogCapability(activePlat.id) || {
+      id: activePlat.id,
+      name: activePlat.name,
+      mode: st.catalog.storeOnly ? 'store_only' : 'full',
+      supportsCategories: false,
+      supportedCategories: [],
+      supportedSorts: ['popular', 'price_asc'],
+      currency: 'EUR',
+      sourceNote: ''
+    };
+    const isStoreOnly = Boolean(st.catalog.storeOnly || cap.mode === 'store_only');
+    const isPartial = cap.mode === 'partial';
+    const curSym = cap.currency === 'USD' ? '$' : '€';
+    const allCats = (st.catalogMeta && st.catalogMeta.categories) || DEFAULT_CATALOG_CATEGORIES;
+    const platformCats = cap.supportsCategories
+      ? allCats.filter(c => cap.supportedCategories.includes(c.id))
+      : [];
+    const sorts = (cap.supportedSorts && cap.supportedSorts.length) ? cap.supportedSorts : ['popular', 'price_asc'];
+    const filteredItems = (st.catalog.items || []).filter(matchesCatalogPrice);
+    const b = platforms.PLATFORM_BRAND[activePlat.brandKey] || platforms.PLATFORM_BRAND.Local;
+
+    const pillCls = active => active
+      ? 'border-violet-400 bg-violet-500/30 text-white'
+      : 'border-violet-500/20 bg-violet-950/25 text-white/65 hover:text-white';
+    const hasCustomPrice = st.catalog.pricePreset !== 'all' || st.catalog.priceMin !== '' || st.catalog.priceMax !== '' || st.catalog.onSaleOnly || st.catalog.category !== 'all';
+
+    return `
+      ${renderCatalogLauncherGrid(ctx, { compact: false })}
+
+      <section class="gh-panel gh-cut-md gh-corners p-4 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex items-start gap-3 min-w-0">
+            <span class="gh-cut-sm w-11 h-11 inline-flex items-center justify-center border shrink-0" style="color:${b.color}; background:${b.bg}; border-color:${b.border};">${platforms.platformLogoSvg(activePlat.brandKey, 22)}</span>
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base sm:text-lg font-black uppercase text-white"><span class="gh-slash">///</span>Catalogo ${escapeHtml(activePlat.name)}</h2>
+                ${st.catalog.totalHint ? `<span class="gh-cut-sm px-2 py-0.5 bg-violet-950/55 border border-violet-400/30 text-[10px] font-mono text-violet-200">${escapeHtml(st.catalog.totalHint)}</span>` : ''}
+                ${isPartial ? `<span class="gh-cut-sm px-2 py-0.5 bg-amber-950/55 border border-amber-400/50 text-[10px] font-mono font-bold text-amber-200 uppercase">Parziale · USD</span>` : ''}
+                ${isStoreOnly ? `<span class="gh-cut-sm px-2 py-0.5 bg-sky-950/55 border border-sky-400/45 text-[10px] font-mono font-bold text-sky-200 uppercase">Solo Store Esterno</span>` : ''}
+              </div>
+              ${cap.sourceNote ? `<p class="text-[11px] font-mono text-white/65 leading-snug max-w-3xl">${escapeHtml(cap.sourceNote)}</p>` : ''}
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button data-action="acc-open" data-platform="${activePlat.id}" data-target="browser" class="gh-btn-primary px-4 py-2 text-xs cursor-pointer">Apri ${escapeHtml(activePlat.name)} ↗</button>
+            ${activePlat.nativeStoreUri ? `<button data-action="acc-open" data-platform="${activePlat.id}" data-target="native" class="gh-btn-tactical px-3.5 py-2 text-xs font-black uppercase cursor-pointer">App Ufficiale</button>` : ''}
+          </div>
+        </div>
+
+        ${isStoreOnly ? `
+          <div class="gh-cut-md p-6 bg-black/45 border border-sky-400/30 text-center space-y-3">
+            <div class="text-sm font-black uppercase text-white">Catalogo interno non disponibile per ${escapeHtml(activePlat.name)}</div>
+            <p class="text-xs font-mono text-white/70 max-w-2xl mx-auto leading-relaxed">${escapeHtml(cap.sourceNote || 'Questa piattaforma non mette a disposizione un’API catalogo pubblica aperta.')}</p>
+            <div class="flex flex-wrap justify-center gap-2.5 pt-1">
+              <button data-action="acc-open" data-platform="${activePlat.id}" data-target="browser" class="gh-btn-primary px-6 py-2.5 text-xs cursor-pointer">Apri Store ${escapeHtml(activePlat.name)} nel Browser</button>
+              ${activePlat.nativeStoreUri ? `<button data-action="acc-open" data-platform="${activePlat.id}" data-target="native" class="gh-btn-tactical px-5 py-2.5 text-xs font-black uppercase cursor-pointer">Apri App ${escapeHtml(activePlat.name)}</button>` : ''}
+            </div>
+          </div>
+        ` : `
+          <!-- Category / Genre Filter Bar -->
+          <div class="space-y-1.5 pt-2 border-t border-violet-500/15">
+            <div class="flex items-center justify-between gap-2 text-[10px] font-mono uppercase">
+              <span class="text-violet-300 font-bold">Categoria / Genere</span>
+              ${!cap.supportsCategories ? `<span class="text-amber-200/85">Non esposto dall’API pubblica di ${escapeHtml(activePlat.name)}</span>` : ''}
+            </div>
+            ${cap.supportsCategories && platformCats.length ? `
+              <div class="flex flex-wrap gap-1.5 text-xs">
+                ${platformCats.map(c => `
+                  <button data-action="cat-genre" data-cat="${c.id}" class="gh-cut-sm px-3 py-1.5 border font-black uppercase cursor-pointer ${pillCls(st.catalog.category === c.id)}">${escapeHtml(c.label)}</button>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="gh-cut-sm px-3 py-2 bg-amber-950/25 border border-amber-400/30 text-[11px] font-mono text-amber-100/85">
+                I filtri per genere non sono disponibili tramite l’indice pubblico CheapShark per <strong>${escapeHtml(activePlat.name)}</strong>. Puoi comunque filtrare per prezzo, solo saldi e ordinamento, oppure aprire lo store ufficiale sopra.
+              </div>
+            `}
+          </div>
+
+          <!-- Sort & Price Controls (100% D-Pad friendly + manual inputs) -->
+          <div class="space-y-2.5 pt-2 border-t border-violet-500/15">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-[10px] font-mono uppercase text-white/50 mr-1">Ordina:</span>
+                ${sorts.map(sId => `
+                  <button data-action="cat-sort" data-sort="${sId}" class="gh-cut-sm px-2.5 py-1.5 border font-black uppercase cursor-pointer ${pillCls(st.catalog.sort === sId)}">${escapeHtml(SORT_LABELS[sId] || sId)}</button>
+                `).join('')}
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button data-action="cat-sale-toggle" class="gh-cut-sm px-3 py-1.5 border font-black uppercase cursor-pointer ${st.catalog.onSaleOnly ? 'border-emerald-400/75 bg-emerald-950/55 text-emerald-200' : 'border-violet-500/20 bg-violet-950/25 text-white/65 hover:text-white'}">Solo Saldi: ${st.catalog.onSaleOnly ? 'ON' : 'OFF'}</button>
+                ${hasCustomPrice ? `<button data-action="cat-reset-filters" class="gh-cut-sm px-2.5 py-1.5 border border-rose-400/45 bg-rose-950/45 text-rose-200 font-black uppercase cursor-pointer">Resetta filtri</button>` : ''}
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2.5 text-xs font-mono">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-[10px] uppercase text-white/50 mr-1">Prezzo:</span>
+                ${[
+                  ['all', 'Tutti'],
+                  ['free', 'Gratis'],
+                  ['under10', `≤ 10 ${curSym}`],
+                  ['under20', `≤ 20 ${curSym}`],
+                  ['under40', `≤ 40 ${curSym}`]
+                ].map(([id, lbl]) => `
+                  <button data-action="cat-price-preset" data-preset="${id}" class="gh-cut-sm px-2.5 py-1 border font-black uppercase cursor-pointer ${pillCls(st.catalog.pricePreset === id)}">${lbl}</button>
+                `).join('')}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-white/45 text-[10px]">Min</span>
+                <input id="catPriceMinInput" type="number" min="0" max="200" step="1" value="${escapeHtml(st.catalog.priceMin)}" placeholder="0" class="w-16 px-2 py-1 gh-cut-sm bg-black/50 border border-violet-500/25 text-white text-center focus:outline-none focus:border-violet-400" />
+                <span class="text-white/45 text-[10px]">Max</span>
+                <input id="catPriceMaxInput" type="number" min="0" max="200" step="1" value="${escapeHtml(st.catalog.priceMax)}" placeholder="Max" class="w-16 px-2 py-1 gh-cut-sm bg-black/50 border border-violet-500/25 text-white text-center focus:outline-none focus:border-violet-400" />
+                <span class="text-white/50">${curSym}</span>
+              </div>
+            </div>
+          </div>
+        `}
+      </section>
+
+      ${!isStoreOnly ? `
+        <section class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="text-xs font-mono text-white/65">
+              Mostrati <strong class="text-white">${filteredItems.length}</strong> giochi${filteredItems.length !== (st.catalog.items || []).length ? ` su ${(st.catalog.items || []).length} caricati (filtrati per prezzo)` : ''}
+            </div>
+            ${st.catalog.loading ? `<span class="text-xs font-mono text-violet-300 animate-pulse">Caricamento catalogo ${escapeHtml(activePlat.name)}...</span>` : ''}
+          </div>
+
+          ${st.catalog.loading && !filteredItems.length ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              ${Array.from({ length: 8 }).map(() => `<div class="gh-panel gh-cut-md h-64 animate-pulse bg-violet-950/20"></div>`).join('')}
+            </div>
+          ` : (st.catalog.error && !filteredItems.length ? `
+            <div class="gh-panel gh-cut-md p-8 text-center space-y-3 text-xs">
+              <div class="text-sm font-black uppercase text-rose-200">Errore nel caricamento del catalogo ${escapeHtml(activePlat.name)}</div>
+              <p class="font-mono text-white/60">${escapeHtml(st.catalog.error)}</p>
+              <div class="flex justify-center gap-2">
+                <button data-action="cat-retry" class="gh-btn-primary px-5 py-2 text-xs cursor-pointer">Riprova</button>
+                <button data-action="acc-open" data-platform="${activePlat.id}" data-target="browser" class="gh-btn-tactical px-4 py-2 text-xs font-black uppercase cursor-pointer">Apri Store Esterno</button>
+              </div>
+            </div>
+          ` : (filteredItems.length ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              ${filteredItems.map(item => renderOfferCard(item, ctx)).join('')}
+            </div>
+            ${st.catalog.hasMore ? `
+              <div class="flex justify-center pt-2">
+                <button data-action="cat-more" ${st.catalog.loading ? 'disabled' : ''} class="gh-btn-tactical px-6 py-2.5 text-xs font-black uppercase cursor-pointer">${st.catalog.loading ? 'Caricamento...' : 'Carica altri giochi'}</button>
+              </div>
+            ` : ''}
+          ` : `
+            <div class="gh-panel gh-cut-md p-8 text-center space-y-3 text-xs">
+              <div class="text-sm font-black uppercase text-white">Nessun titolo corrisponde ai filtri selezionati</div>
+              <p class="font-mono text-white/60">Prova ad allargare il filtro prezzo o cambiare genere.</p>
+              <div class="flex justify-center gap-2">
+                <button data-action="cat-reset-filters" class="gh-btn-primary px-5 py-2 text-xs cursor-pointer">Resetta filtri</button>
+                ${st.catalog.hasMore ? `<button data-action="cat-more" class="gh-btn-tactical px-4 py-2 text-xs font-black uppercase cursor-pointer">Carica pagina successiva</button>` : ''}
+              </div>
+            </div>
+          `))}
+        </section>
+      ` : ''}
+    `;
+  }
+
   function renderDealsView(ctx) {
     const { escapeHtml } = ctx;
     const activePlat = st.platformFilter === 'all' ? null : findPlat(st.platformFilter);
@@ -389,6 +739,8 @@ window.GH_TABS.store = (function () {
 
     return `
       ${renderPlatformBar(ctx)}
+
+      ${!showSearch ? renderCatalogLauncherGrid(ctx, { compact: true }) : ''}
 
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
         <div class="flex items-center gap-2 flex-1 max-w-md">
@@ -467,46 +819,15 @@ window.GH_TABS.store = (function () {
         `)}
       </section>
 
-      ${!showSearch && st.platformFilter !== 'all' && activePlat ? (() => {
-        const catItems = (st.catalog.items || []).filter(matchesPriceRange);
-        const sCls = id => st.catalog.sort === id ? 'border-violet-400 bg-violet-500/25 text-white' : 'border-violet-500/20 bg-violet-950/25 text-white/60 hover:text-white';
-        return `
-          <section class="space-y-3 pt-3 border-t border-violet-500/15">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <h2 class="text-sm font-black uppercase tracking-wider text-white"><span class="gh-slash">///</span>Catalogo Completo ${escapeHtml(activePlat.name)}</h2>
-                ${st.catalog.totalHint ? `<span class="text-[11px] font-mono text-violet-300/70">[${escapeHtml(st.catalog.totalHint)}]</span>` : ''}
-              </div>
-              ${!st.catalog.storeOnly ? `
-                <div class="flex items-center gap-1 text-[10px]">
-                  ${[['popular','Popolari'],['price_asc','Prezzo ↑'],['price_desc','Prezzo ↓'],['new','Novità']].map(([id, lbl]) => `
-                    <button data-action="cat-sort" data-sort="${id}" class="gh-cut-sm px-2.5 py-1 border font-black uppercase cursor-pointer ${sCls(id)}">${lbl}</button>
-                  `).join('')}
-                </div>
-              ` : ''}
-            </div>
-            ${st.catalog.loading && !catItems.length ? `
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                ${Array.from({ length: 4 }).map(() => `<div class="gh-panel gh-cut-md h-56 animate-pulse bg-violet-950/20"></div>`).join('')}
-              </div>
-            ` : (st.catalog.storeOnly ? `
-              <div class="gh-panel gh-cut-md p-6 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <span class="font-mono text-white/75">Il catalogo completo di <strong>${escapeHtml(activePlat.name)}</strong> è navigabile direttamente nella finestra store collegata al tuo account.</span>
-                <button data-action="acc-open" data-platform="${activePlat.id}" data-target="browser" class="gh-btn-primary px-5 py-2.5 text-xs cursor-pointer">Apri Catalogo ${escapeHtml(activePlat.name)}</button>
-              </div>
-            ` : (catItems.length ? `
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                ${catItems.map(item => renderOfferCard(item, ctx)).join('')}
-              </div>
-              ${st.catalog.hasMore ? `
-                <div class="flex justify-center pt-2">
-                  <button data-action="cat-more" ${st.catalog.loading ? 'disabled' : ''} class="gh-btn-tactical px-6 py-2.5 text-xs font-black uppercase cursor-pointer">${st.catalog.loading ? 'Caricamento...' : 'Carica altri 24 giochi'}</button>
-                </div>
-              ` : ''}
-            ` : `<div class="gh-panel gh-cut-md p-6 text-center text-xs font-mono text-white/55">Nessun gioco nel catalogo corrisponde al range prezzo selezionato.</div>`))}
-          </section>
-        `;
-      })() : ''}
+      ${!showSearch && st.platformFilter !== 'all' && activePlat ? `
+        <div class="gh-panel gh-cut-md p-4 flex flex-wrap items-center justify-between gap-3 text-xs border border-violet-400/30">
+          <div>
+            <div class="text-sm font-black uppercase text-white"><span class="gh-slash">///</span>Vuoi sfogliare tutto il catalogo ${escapeHtml(activePlat.name)}?</div>
+            <div class="text-[11px] font-mono text-white/60 mt-0.5">Apri la vista Catalogo dedicata con filtri per genere, prezzo e ordinamento.</div>
+          </div>
+          <button data-action="cat-open-plat" data-plat="${activePlat.id}" class="gh-btn-primary px-5 py-2.5 text-xs cursor-pointer">Apri Catalogo ${escapeHtml(activePlat.name)} →</button>
+        </div>
+      ` : ''}
 
       ${!showSearch && upcoming.length ? `
         <section class="space-y-3 pt-2">
@@ -697,7 +1018,12 @@ window.GH_TABS.store = (function () {
             <div class="xl:col-span-2 gh-panel gh-cut-md gh-corners p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="text-sm font-black uppercase text-white"><span class="gh-slash">///</span>Cronologia Prezzi</div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-black uppercase text-white"><span class="gh-slash">///</span>Cronologia Prezzi</span>
+                    ${ph?.isPartialHistory
+                      ? `<span class="gh-cut-sm px-2 py-0.5 border border-amber-400/55 bg-amber-950/55 text-amber-200 text-[9px] font-mono font-black uppercase">Storico parziale</span>`
+                      : (ph?.hasItadHistory ? `<span class="gh-cut-sm px-2 py-0.5 border border-emerald-400/55 bg-emerald-950/55 text-emerald-200 text-[9px] font-mono font-black uppercase">Storico ITAD completo</span>` : '')}
+                  </div>
                   <div id="ghChartReadoutInline" class="text-[11px] font-mono text-violet-200/90 mt-0.5">${ph ? escapeHtml(ph.sourceLabel) : 'In attesa dei dati'}</div>
                 </div>
                 <div class="flex flex-wrap items-center gap-1">
@@ -706,9 +1032,23 @@ window.GH_TABS.store = (function () {
                   <button data-action="chart-expand" class="gh-btn-tactical px-2.5 py-1 text-[11px] font-black uppercase cursor-pointer ml-1">⤢ Espandi</button>
                 </div>
               </div>
+              ${ph?.isPartialHistory ? `
+                <div class="gh-cut-sm px-3 py-2 bg-amber-950/30 border border-amber-400/35 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-amber-100/90">
+                  <span class="leading-snug">${ph.hasItadKey
+                    ? '<strong>Storico parziale:</strong> chiave IsThereAnyDeal attiva, ma per questo titolo non è disponibile uno storico nella valuta corrente. I tratti tratteggiati indicano periodi senza rilevazioni.'
+                    : '<strong>Storico parziale:</strong> mancano i dati storici giornalieri IsThereAnyDeal. Sono mostrati solo i punti reali disponibili (tratti tratteggiati = dati mancanti). Inserisci una chiave gratuita ITAD in <em>Account &amp; API</em> per lo storico completo.'}</span>
+                  ${!ph.hasItadKey ? `<button data-action="store-open-itad-setup" class="gh-btn-tactical px-2.5 py-1 text-[10px] font-black uppercase text-amber-200 border-amber-400/45 shrink-0 cursor-pointer">Configura chiave ITAD →</button>` : ''}
+                </div>
+              ` : ''}
               <div id="ghPriceChartInline" class="w-full h-[270px] gh-cut-sm overflow-hidden border border-violet-500/20"></div>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-mono text-white/55">
+                <span><span class="text-emerald-300">●</span> Punti reali</span>
+                <span><span class="text-violet-300">━━</span> Prezzo confermato (gradini)</span>
+                <span><span class="text-violet-300/70">┄┄</span> Tratto senza dati</span>
+                ${ph?.allTimeLowInSeries ? `<span><span class="text-amber-300">┄┄</span> Minimo storico (${escapeHtml(ph.currency)})</span>` : ''}
+              </div>
               ${ph ? `
-                <div class="grid grid-cols-3 gap-2 text-xs font-mono">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono">
                   <div class="gh-cut-sm p-2.5 bg-black/45 border border-violet-500/15">
                     <div class="text-white/50 text-[10px]">ATTUALE</div>
                     <div class="text-emerald-300 font-black text-sm">${fmtPrice(ph.currentPrice, ph.currency)}</div>
@@ -717,10 +1057,19 @@ window.GH_TABS.store = (function () {
                     <div class="text-white/50 text-[10px]">LISTINO</div>
                     <div class="text-white font-black text-sm">${fmtPrice(ph.regularPrice, ph.currency)}</div>
                   </div>
-                  <div class="gh-cut-sm p-2.5 bg-black/45 border border-amber-400/30">
-                    <div class="text-amber-300/80 text-[10px]">MINIMO STORICO</div>
-                    <div class="text-amber-200 font-black text-sm">${fmtPrice(ph.allTimeLow, ph.currency)}</div>
-                  </div>
+                  ${ph.currency === 'EUR' && !ph.hasItadHistory && ph.cheapSharkLowUsd ? `
+                    <div class="gh-cut-sm p-2.5 bg-black/45 border border-amber-400/35">
+                      <div class="text-amber-300/85 text-[10px]">MINIMO STORICO (USD · RIF.)</div>
+                      <div class="text-amber-200 font-black text-sm">${fmtPrice(ph.cheapSharkLowUsd.price, 'USD')} <span class="text-[10px] font-normal text-amber-200/75">USD</span></div>
+                      <div class="text-[10px] text-white/50 mt-0.5">CheapShark · ${fmtShortDate(new Date(ph.cheapSharkLowUsd.date).toISOString())} · escluso dal grafico €</div>
+                    </div>
+                  ` : `
+                    <div class="gh-cut-sm p-2.5 bg-black/45 border border-amber-400/30">
+                      <div class="text-amber-300/80 text-[10px]">${ph.hasItadHistory || ph.allTimeLowSource === 'cheapshark_usd' ? 'MINIMO STORICO' : `MIN. RILEVATO (${escapeHtml(ph.currency)})`}</div>
+                      <div class="text-amber-200 font-black text-sm">${fmtPrice(ph.allTimeLow, ph.currency)}</div>
+                      <div class="text-[10px] text-white/50 mt-0.5">${ph.hasItadHistory ? `ITAD · ${fmtShortDate(new Date(ph.allTimeLowAt).toISOString())}` : (ph.allTimeLowSource === 'cheapshark_usd' ? `CheapShark · ${fmtShortDate(new Date(ph.allTimeLowAt).toISOString())}` : 'Solo rilevazioni locali')}</div>
+                    </div>
+                  `}
                 </div>
                 ${ph.storeOffers?.length ? `
                   <div class="space-y-1.5 pt-1">
@@ -882,14 +1231,25 @@ window.GH_TABS.store = (function () {
           <div class="gh-panel gh-cut-lg gh-corners w-full max-w-6xl p-5 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div class="text-base font-black uppercase text-white"><span class="gh-slash">///</span>${escapeHtml(sd?.name || item.title)} — Grafico Prezzi</div>
-                <div id="ghChartReadoutModal" class="text-xs font-mono text-violet-200">${escapeHtml(ph.sourceLabel)}</div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-base font-black uppercase text-white"><span class="gh-slash">///</span>${escapeHtml(sd?.name || item.title)} — Grafico Prezzi</span>
+                  ${ph.isPartialHistory
+                    ? `<span class="gh-cut-sm px-2 py-0.5 border border-amber-400/55 bg-amber-950/55 text-amber-200 text-[9px] font-mono font-black uppercase">Storico parziale</span>`
+                    : `<span class="gh-cut-sm px-2 py-0.5 border border-emerald-400/55 bg-emerald-950/55 text-emerald-200 text-[9px] font-mono font-black uppercase">Storico ITAD completo</span>`}
+                </div>
+                <div id="ghChartReadoutModal" class="text-xs font-mono text-violet-200 mt-0.5">${escapeHtml(ph.sourceLabel)}</div>
               </div>
               <div class="flex items-center gap-1.5">
                 ${['1D', '1W', '1M', 'YTD', 'MAX'].map(tfBtn).join('')}
                 <button data-action="chart-close" class="gh-cut-sm w-9 h-8 inline-flex items-center justify-center border border-rose-400/55 bg-rose-950/55 text-rose-200 font-black cursor-pointer ml-2">✕</button>
               </div>
             </div>
+            ${ph.isPartialHistory ? `
+              <div class="gh-cut-sm px-3 py-2 bg-amber-950/30 border border-amber-400/35 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-amber-100/90">
+                <span><strong>Storico parziale:</strong> ${ph.hasItadKey ? 'nessuno storico ITAD trovato per questo titolo.' : 'aggiungi una chiave gratuita IsThereAnyDeal in Account &amp; API per lo storico giornaliero completo.'}</span>
+                ${!ph.hasItadKey ? `<button data-action="store-open-itad-setup" class="gh-btn-tactical px-2.5 py-1 text-[10px] font-black uppercase text-amber-200 border-amber-400/45 shrink-0 cursor-pointer">Configura chiave ITAD →</button>` : ''}
+              </div>
+            ` : ''}
             <div id="ghPriceChartModalCanvas" class="w-full h-[58vh] min-h-[360px] gh-cut-sm overflow-hidden border border-violet-500/25"></div>
           </div>
         </div>
@@ -1064,7 +1424,7 @@ window.GH_TABS.store = (function () {
       st.chartCtrlInline = window.GH_PRICE_CHART.mount(inlineEl, ph, {
         timeframe: st.chartTf,
         onReadout: pt => {
-          if (inlineReadout && pt) inlineReadout.textContent = `${new Date(pt.ts).toLocaleDateString('it-IT')} · ${fmtPrice(pt.price, ph.currency)}${pt.cut ? ` (-${pt.cut}%)` : ''} · ${pt.store || ph.sourceLabel}`;
+          if (inlineReadout) inlineReadout.textContent = window.GH_PRICE_CHART.formatReadout(pt, ph);
         }
       });
     }
@@ -1075,7 +1435,7 @@ window.GH_TABS.store = (function () {
         st.chartCtrlModal = window.GH_PRICE_CHART.mount(modalEl, ph, {
           timeframe: st.chartTf,
           onReadout: pt => {
-            if (modalReadout && pt) modalReadout.textContent = `${new Date(pt.ts).toLocaleDateString('it-IT')} · ${fmtPrice(pt.price, ph.currency)}${pt.cut ? ` (-${pt.cut}%)` : ''} · ${pt.store || ph.sourceLabel}`;
+            if (modalReadout) modalReadout.textContent = window.GH_PRICE_CHART.formatReadout(pt, ph);
           }
         });
       }
@@ -1116,6 +1476,7 @@ window.GH_TABS.store = (function () {
       }
       loadAccounts(ctx);
       loadWishlist(ctx);
+      loadCatalogMeta(ctx);
       if (!st.feed) loadFeed(ctx, false);
     },
 
@@ -1124,13 +1485,15 @@ window.GH_TABS.store = (function () {
       st.itemMap.clear();
       const body = st.detailItem
         ? renderDetailView(ctx)
-        : (st.subView === 'accounts'
-          ? renderAccountsView(ctx)
-          : (st.subView === 'redeem'
-            ? renderRedeemView(ctx)
-            : (st.subView === 'wishlist'
-              ? renderWishlistView(ctx)
-              : (st.subView === 'upcoming' ? renderUpcomingView(ctx) : renderDealsView(ctx)))));
+        : (st.subView === 'catalog'
+          ? renderCatalogView(ctx)
+          : (st.subView === 'accounts'
+            ? renderAccountsView(ctx)
+            : (st.subView === 'redeem'
+              ? renderRedeemView(ctx)
+              : (st.subView === 'wishlist'
+                ? renderWishlistView(ctx)
+                : (st.subView === 'upcoming' ? renderUpcomingView(ctx) : renderDealsView(ctx))))));
       return `<div class="max-w-7xl mx-auto space-y-5">${renderHeader(ctx)}${body}</div>`;
     },
 
@@ -1163,6 +1526,19 @@ window.GH_TABS.store = (function () {
       };
       bindPriceInput('storePriceMinInput', 'priceMin');
       bindPriceInput('storePriceMaxInput', 'priceMax');
+      const bindCatPriceInput = (id, key) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const applyVal = v => {
+          st.catalog[key] = String(v || '').trim();
+          st.catalog.pricePreset = 'all';
+          ctx.render();
+        };
+        el.addEventListener('change', e => applyVal(e.target.value));
+        el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyVal(e.target.value); } });
+      };
+      bindCatPriceInput('catPriceMinInput', 'priceMin');
+      bindCatPriceInput('catPriceMaxInput', 'priceMax');
       const minRange = document.getElementById('storePriceMinRange');
       if (minRange) minRange.addEventListener('change', e => { st.priceMin = Number(e.target.value) > 0 ? String(e.target.value) : ''; ctx.render(); });
       const maxRange = document.getElementById('storePriceMaxRange');
@@ -1181,7 +1557,43 @@ window.GH_TABS.store = (function () {
     },
 
     async onAction(act, el, ctx) {
-      if (act === 'store-sub') { destroyCharts(); st.detailItem = null; st.detailData = null; st.chartModalOpen = false; st.galleryIdx = null; st.newsModalItem = null; st.subView = el.dataset.sub || 'deals'; ctx.render(); return; }
+      if (act === 'store-sub') {
+        destroyCharts();
+        st.detailItem = null;
+        st.detailData = null;
+        st.chartModalOpen = false;
+        st.galleryIdx = null;
+        st.newsModalItem = null;
+        st.subView = el.dataset.sub || 'deals';
+        if (st.subView === 'catalog') {
+          await loadCatalogMeta(ctx);
+          const targetPlat = st.catalog.platformId || 'steam';
+          if (!st.catalog.items.length && !st.catalog.storeOnly && !st.catalog.loading) {
+            await loadPlatformCatalog(ctx, targetPlat, { append: false });
+            return;
+          }
+        }
+        ctx.render();
+        return;
+      }
+      if (act === 'store-open-itad-setup') {
+        destroyCharts();
+        st.detailItem = null;
+        st.detailData = null;
+        st.chartModalOpen = false;
+        st.galleryIdx = null;
+        st.newsModalItem = null;
+        st.subView = 'accounts';
+        ctx.render();
+        setTimeout(() => {
+          const inp = document.getElementById('apiKeyInput_itad');
+          if (inp) {
+            inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            inp.focus();
+          }
+        }, 60);
+        return;
+      }
       if (act === 'detail-back') { destroyCharts(); st.detailItem = null; st.detailData = null; st.chartModalOpen = false; st.galleryIdx = null; st.newsModalItem = null; ctx.render(); return; }
       if (act === 'store-open-detail') { const item = st.itemMap.get(el.dataset.itemId); if (item) await openDetail(item, ctx); return; }
       if (act === 'chart-tf') { st.chartTf = el.dataset.tf || 'MAX'; if (st.chartCtrlInline) st.chartCtrlInline.setTimeframe(st.chartTf); if (st.chartCtrlModal) st.chartCtrlModal.setTimeframe(st.chartTf); ctx.render(); return; }
@@ -1252,16 +1664,62 @@ window.GH_TABS.store = (function () {
       if (act === 'store-plat') {
         const nextPlat = el.dataset.plat || 'all';
         st.platformFilter = nextPlat;
-        if (nextPlat === 'all') {
-          st.catalog = { platformId: null, sort: 'popular', page: 0, items: [], hasMore: false, loading: false, totalHint: '', storeOnly: false };
-          ctx.render();
+        ctx.render();
+        return;
+      }
+      if (act === 'cat-open-plat') {
+        const nextPlat = el.dataset.plat || 'steam';
+        destroyCharts();
+        st.detailItem = null;
+        st.detailData = null;
+        st.subView = 'catalog';
+        await loadCatalogMeta(ctx);
+        st.catalog.pricePreset = 'all';
+        st.catalog.priceMin = '';
+        st.catalog.priceMax = '';
+        await loadPlatformCatalog(ctx, nextPlat, { append: false, sort: 'popular', category: 'all', onSaleOnly: false });
+        return;
+      }
+      if (act === 'cat-genre') {
+        const cat = el.dataset.cat || 'all';
+        await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: false, category: cat });
+        return;
+      }
+      if (act === 'cat-sort') {
+        await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: false, sort: el.dataset.sort || 'popular' });
+        return;
+      }
+      if (act === 'cat-sale-toggle') {
+        await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: false, onSaleOnly: !st.catalog.onSaleOnly });
+        return;
+      }
+      if (act === 'cat-price-preset') {
+        st.catalog.pricePreset = el.dataset.preset || 'all';
+        st.catalog.priceMin = '';
+        st.catalog.priceMax = '';
+        ctx.render();
+        return;
+      }
+      if (act === 'cat-reset-filters') {
+        st.catalog.pricePreset = 'all';
+        st.catalog.priceMin = '';
+        st.catalog.priceMax = '';
+        const needReload = st.catalog.category !== 'all' || st.catalog.onSaleOnly;
+        if (needReload) {
+          await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: false, category: 'all', onSaleOnly: false });
         } else {
-          await loadPlatformCatalog(ctx, nextPlat, { append: false, sort: 'popular' });
+          ctx.render();
         }
         return;
       }
-      if (act === 'cat-sort') { await loadPlatformCatalog(ctx, st.platformFilter, { append: false, sort: el.dataset.sort || 'popular' }); return; }
-      if (act === 'cat-more') { await loadPlatformCatalog(ctx, st.platformFilter, { append: true, sort: st.catalog.sort }); return; }
+      if (act === 'cat-retry') {
+        await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: false });
+        return;
+      }
+      if (act === 'cat-more') {
+        await loadPlatformCatalog(ctx, st.catalog.platformId || 'steam', { append: true, sort: st.catalog.sort, category: st.catalog.category, onSaleOnly: st.catalog.onSaleOnly });
+        return;
+      }
       if (act === 'store-price-clear') { st.priceMin = ''; st.priceMax = ''; ctx.render(); return; }
       if (act === 'store-filter') { st.dealFilter = el.dataset.filter || 'all'; ctx.render(); return; }
       if (act === 'store-reset-filters') { st.platformFilter = 'all'; st.dealFilter = 'all'; st.priceMin = ''; st.priceMax = ''; st.searchResults = null; st.query = ''; ctx.render(); return; }

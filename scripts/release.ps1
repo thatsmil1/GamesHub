@@ -5,7 +5,27 @@ param(
   [switch]$NoLocalInstall
 )
 
+$PSNativeCommandUseErrorActionPreference = $false
 $ErrorActionPreference = 'Stop'
+
+function Invoke-Native {
+  param(
+    [Parameter(Mandatory = $true)][scriptblock]$Command,
+    [string]$FailMessage = 'Comando fallito'
+  )
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    & $Command
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  if ($code -ne 0) {
+    throw "$FailMessage (exit code $code)"
+  }
+}
 $ver = $Version.TrimStart('v', 'V')
 if ($ver -notmatch '^\d+\.\d+\.\d+$') {
   throw "Versione non valida: '$Version' (usa formato X.Y.Z, es. 0.6.2)"
@@ -24,33 +44,36 @@ foreach ($pkgPath in @('package.json', 'mobile\package.json')) {
 }
 $mobFull = Join-Path $root 'src\renderer\mobile.js'
 $mobJs = [IO.File]::ReadAllText($mobFull, $utf8NoBom)
-$mobJs = $mobJs -replace "(const MOBILE_APP_VERSION\s*=\s*')[^']+(';)", "`$1$ver`$2"
+$mobJs = $mobJs -replace "(const MOBILE_APP_VERSION\s*=\s*')[^']+(';)", "`${1}$ver`${2}"
 [IO.File]::WriteAllText($mobFull, $mobJs, $utf8NoBom)
 
 Write-Host ">>> Ricompilo CSS, verifico sintassi e sincronizzo mobile..." -ForegroundColor Cyan
-& '.\scripts\check.ps1' -Css
-if ($LASTEXITCODE -ne 0) { throw 'Controllo sintassi fallito!' }
-node 'mobile\scripts\sync-www.js'
-if ($LASTEXITCODE -ne 0) { throw 'Sync mobile fallito!' }
+Invoke-Native { & '.\scripts\check.ps1' -Css } 'Controllo sintassi fallito!'
+Invoke-Native { node 'mobile\scripts\sync-www.js' } 'Sync mobile fallito!'
 
 Write-Host ">>> Compilo GamesHub Setup $ver.exe..." -ForegroundColor Cyan
-npm run build:win
-if ($LASTEXITCODE -ne 0) { throw 'Build Windows .exe fallita!' }
+Invoke-Native { npm run build:win } 'Build Windows .exe fallita!'
 
 $exe = "dist\GamesHub Setup $ver.exe"
 if (-not (Test-Path $exe)) { throw "Installer non trovato: $exe" }
 
+$sumsPath = "dist\SHA256SUMS.txt"
+$exeHash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$exeName = Split-Path -Leaf $exe
+[IO.File]::WriteAllText((Join-Path $root $sumsPath), "$exeHash  $exeName`n", $utf8NoBom)
+Write-Host ">>> SHA-256: $exeHash  $exeName" -ForegroundColor Gray
+
 Write-Host ">>> Commit, push, tag v$ver e GitHub Release..." -ForegroundColor Cyan
-git add -A
-git commit -m "GamesHub v$ver"
-git push
-git tag "v$ver"
-git push origin "v$ver"
+Invoke-Native { git add -A } 'git add fallito!'
+Invoke-Native { git commit -m "GamesHub v$ver" } 'git commit fallito!'
+Invoke-Native { git push } 'git push fallito!'
+Invoke-Native { git tag "v$ver" } 'git tag fallito!'
+Invoke-Native { git push origin "v$ver" } 'git push tag fallito!'
 
 $gh = 'C:\Program Files\GitHub CLI\gh.exe'
 if (-not (Test-Path $gh)) { $gh = 'gh' }
 $relNotes = if ($Notes) { $Notes } else { "### Novita`n- Rilascio GamesHub v$ver (Windows .exe + Android APK firmato)." }
-& $gh release create "v$ver" $exe --title "GamesHub v$ver" --notes $relNotes
+Invoke-Native { & $gh release create "v$ver" $exe $sumsPath --title "GamesHub v$ver" --notes $relNotes } 'Creazione GitHub Release fallita!'
 
 if (-not $NoLocalInstall) {
   Write-Host ">>> Aggiorno automaticamente GamesHub su questo PC..." -ForegroundColor Cyan
@@ -64,17 +87,29 @@ if (-not $NoLocalInstall) {
 
   # Optional wireless ADB auto-update for connected Android phone
   if (Get-Command adb -ErrorAction SilentlyContinue) {
-    $devs = @(adb devices | Select-String -Pattern '\tdevice$')
+    $prevEapAdb = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $devs = @(adb devices | Select-String -Pattern '\tdevice$')
+    } finally {
+      $ErrorActionPreference = $prevEapAdb
+    }
     if ($devs.Count -gt 0) {
       Write-Host ">>> Telefono ADB rilevato! Attendo APK firmato v$ver e aggiorno..." -ForegroundColor Cyan
       Start-Sleep -Seconds 8
-      $runId = (& $gh run list --workflow build-mobile.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+      $prevEapGh = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        $runId = (& $gh run list --workflow build-mobile.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+      } finally {
+        $ErrorActionPreference = $prevEapGh
+      }
       if ($runId) {
-        & $gh run watch $runId --exit-status --interval 15
+        Invoke-Native { & $gh run watch $runId --exit-status --interval 15 } 'Attesa workflow mobile fallita!'
         $tmpApk = Join-Path $env:TEMP "GamesHub-v$ver.apk"
-        & $gh release download "v$ver" --pattern '*.apk' --output $tmpApk --clobber
+        Invoke-Native { & $gh release download "v$ver" --pattern '*.apk' --output $tmpApk --clobber } 'Download APK fallito!'
         if (Test-Path $tmpApk) {
-          adb install -r $tmpApk
+          Invoke-Native { adb install -r $tmpApk } 'Installazione APK via ADB fallita!'
           Remove-Item $tmpApk -Force -ErrorAction SilentlyContinue
         }
       }

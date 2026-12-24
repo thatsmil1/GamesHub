@@ -281,6 +281,38 @@
       return syncFocus(rowItems[nextC].el, { scroll: true, updatePreferredX: true });
     }
 
+    // True when the focused element is the first item of its visual row
+    // (or nothing is focused yet). Lets hosts hand focus to a side rail.
+    function isAtRowStart() {
+      const rows = getRows();
+      if (!rows.length) return true;
+      const pos = (focusedEl && focusedEl.isConnected) ? findByEl(rows, focusedEl) : null;
+      return !pos || pos.c === 0;
+    }
+
+    // { row, rowCount } of the focused element (row -1 when nothing focused).
+    function getRowInfo() {
+      const rows = getRows();
+      const pos = (focusedEl && focusedEl.isConnected) ? findByEl(rows, focusedEl) : null;
+      return { row: pos ? pos.r : -1, rowCount: rows.length };
+    }
+
+    // Focus the element of row `rowIdx` (-1 = last row) closest to refX
+    // (null = first item of that row).
+    function focusRow(rowIdx, refX) {
+      const rows = getRows();
+      if (!rows.length) return null;
+      const r = rowIdx < 0 ? rows.length - 1 : Math.min(rowIdx, rows.length - 1);
+      let bestC = 0;
+      let bestD = Infinity;
+      rows[r].items.forEach((it, i) => {
+        const d = refX === null || refX === undefined ? i : Math.abs(it.cx - refX);
+        if (d < bestD) { bestD = d; bestC = i; }
+      });
+      preferredX = rows[r].items[bestC].cx;
+      return syncFocus(rows[r].items[bestC].el, { scroll: true, updatePreferredX: true });
+    }
+
     function activate() {
       const el = (focusedEl && focusedEl.isConnected) ? focusedEl : syncFocus(null, { scroll: false });
       if (!el) return false;
@@ -306,6 +338,9 @@
       moveVertical,
       moveHorizontal,
       activate,
+      isAtRowStart,
+      getRowInfo,
+      focusRow,
       handleAction,
       getFocusedElement: () => focusedEl
     };

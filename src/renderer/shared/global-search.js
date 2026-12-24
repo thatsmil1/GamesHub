@@ -8,9 +8,7 @@ window.GH_GLOBAL_SEARCH = (function () {
   let activeIdx = 0;
   let lastCtx = null;
 
-  function esc(s) {
-    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
+  const esc = window.GH_ESC || (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
   function ensureModal() {
     let el = document.getElementById('ghGlobalSearchModal');

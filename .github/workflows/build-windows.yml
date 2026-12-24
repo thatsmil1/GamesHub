@@ -49,15 +49,28 @@ jobs:
       - name: Build CSS & NSIS Windows Installer
         run: npm run build:win
 
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem -Path 'dist' -Filter 'GamesHub Setup *.exe' | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          [IO.File]::WriteAllText('dist\SHA256SUMS.txt', ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: GamesHub-Windows-Setup
-          path: dist/GamesHub Setup *.exe
+          path: |
+            dist/GamesHub Setup *.exe
+            dist/SHA256SUMS.txt
 
       - name: Attach Windows EXE to GitHub Release (optional)
         if: inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
-          files: dist/GamesHub Setup *.exe
+          files: |
+            dist/GamesHub Setup *.exe
+            dist/SHA256SUMS.txt

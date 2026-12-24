@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const logger = require('./logger');
+const secrets = require('./secrets');
 
 function getDataDir() {
   try {
@@ -45,6 +47,7 @@ const DEFAULT_CONFIG = {
   hudPosition: 'top-left',
   uiSounds: true,
   casaHubLightSync: false,
+  companionLanEnabled: false,
   onboardingDone: false,
   fanConfig: {
     gpuMode: 'auto',
@@ -64,17 +67,44 @@ function ensureDirs() {
 }
 
 function readJson(filePath, fallback) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return fallback;
+  const bakPath = `${filePath}.bak`;
+  const tryParse = p => {
+    const raw = fs.readFileSync(p, 'utf8');
+    return JSON.parse(raw);
+  };
+  if (fs.existsSync(filePath)) {
+    try {
+      return tryParse(filePath);
+    } catch (err) {
+      logger.error('store', `Errore parsing JSON ${path.basename(filePath)}, provo backup`, err);
+      if (fs.existsSync(bakPath)) {
+        try {
+          const recovered = tryParse(bakPath);
+          logger.warn('store', `Ripristinato ${path.basename(filePath)} da backup .bak`);
+          return recovered;
+        } catch (bakErr) {
+          logger.error('store', `Anche il backup ${path.basename(bakPath)} non e valido`, bakErr);
+        }
+      }
+      return fallback;
+    }
   }
+  return fallback;
 }
 
 function writeJson(filePath, value) {
   ensureDirs();
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8');
+  const tmpPath = `${filePath}.tmp`;
+  const bakPath = `${filePath}.bak`;
+  const content = JSON.stringify(value, null, 2);
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  if (fs.existsSync(filePath)) {
+    try {
+      JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      fs.copyFileSync(filePath, bakPath);
+    } catch {}
+  }
+  fs.renameSync(tmpPath, filePath);
 }
 
 function getConfig() {
@@ -237,16 +267,42 @@ function deleteGameProfile(gameId) {
 function getAccountsConfig() {
   ensureDirs();
   const raw = readJson(ACCOUNTS_PATH, {});
-  return {
+  const rawKeys = raw && typeof raw.apiKeys === 'object' && raw.apiKeys ? raw.apiKeys : {};
+  const mergedKeys = { ...DEFAULT_ACCOUNTS.apiKeys, ...rawKeys };
+  let migrated = false;
+  const decryptedKeys = {};
+  for (const k of ['itad', 'steam', 'openxbl']) {
+    const val = typeof mergedKeys[k] === 'string' ? mergedKeys[k] : '';
+    if (secrets.needsMigration(val)) {
+      migrated = true;
+    }
+    decryptedKeys[k] = secrets.decryptSecret(val);
+  }
+  const result = {
     platforms: raw && typeof raw.platforms === 'object' && raw.platforms ? raw.platforms : {},
-    apiKeys: { ...DEFAULT_ACCOUNTS.apiKeys, ...(raw && typeof raw.apiKeys === 'object' && raw.apiKeys ? raw.apiKeys : {}) },
+    apiKeys: decryptedKeys,
     ownedCache: { ...DEFAULT_ACCOUNTS.ownedCache, ...(raw && typeof raw.ownedCache === 'object' && raw.ownedCache ? raw.ownedCache : {}) },
     redeemHistory: Array.isArray(raw && raw.redeemHistory) ? raw.redeemHistory : []
   };
+  if (migrated) {
+    logger.info('secrets', 'Migrazione trasparente chiavi API in accounts.json verso safeStorage');
+    saveAccountsConfig(result);
+  }
+  return result;
 }
 
 function saveAccountsConfig(next) {
-  writeJson(ACCOUNTS_PATH, next);
+  const safeKeys = {};
+  const srcKeys = (next && next.apiKeys && typeof next.apiKeys === 'object') ? next.apiKeys : {};
+  for (const k of ['itad', 'steam', 'openxbl']) {
+    const val = typeof srcKeys[k] === 'string' ? srcKeys[k] : '';
+    safeKeys[k] = val ? secrets.encryptSecret(val) : '';
+  }
+  const toPersist = {
+    ...(next || {}),
+    apiKeys: safeKeys
+  };
+  writeJson(ACCOUNTS_PATH, toPersist);
   return next;
 }
 
@@ -374,6 +430,8 @@ module.exports = {
   DATA_DIR,
   COVERS_DIR,
   ensureDirs,
+  readJson,
+  writeJson,
   getConfig,
   saveConfig,
   getCustomGames,
